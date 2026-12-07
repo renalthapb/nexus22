@@ -8,6 +8,7 @@ name = "nexus22"
 version = "0.2.0"
 description = "Ruang kerja modular untuk sekretariat"
 requires-python = ">=3.11"
+
 dependencies = [
     "fastapi>=0.115,<1",
     "pydantic>=2.8,<3",
@@ -16,15 +17,15 @@ dependencies = [
     "httpx>=0.27,<1",
     "PyMuPDF>=1.24.11,<2",
     "python-docx==1.2.0",
-    "requests==2.32.5",
+    "requests>=2.34.2,<3",
     "urllib3>=2.2,<3",
     "rss-parser==4.4.1",
     "rapidocr==3.9.2",
-    "docling",
     "opencv-python",
     "onnxruntime",
 ]
 
+[project.optional-dependencies]
 docling = [
     "docling[rapidocr,vlm]>=2.156.0,<3",
     "transformers>=5.23.0,<6",
@@ -35,4 +36,9 @@ include = ["nexus22*", "sekrehub*"]
 
 [tool.setuptools.package-data]
 nexus22 = ["static/*", "tools/*/web/*"]
-"nexus22.tools.blitz.upstream" = ["static/*", "engine/*.docx", "engine/*.md", "docs/guides/*.md"]
+"nexus22.tools.blitz.upstream" = [
+    "static/*",
+    "engine/*.docx",
+    "engine/*.md",
+    "docs/guides/*.md"
+]
