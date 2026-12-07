@@ -28,6 +28,7 @@ Untuk akses hanya dari komputer sendiri, gunakan `SEKRE_HOST=127.0.0.1`. Port da
 Untuk menyertakan **Docling**, gunakan:
 
 ```bash
+uv run --extra docling docling-tools models download granite_docling_v2_500m
 uv run --extra docling python -m nexus22
 ```
 

@@ -9,6 +9,60 @@ from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+def convert_with_docling_cli(path: Path):
+    path = path.resolve()
+
+    executable = Path(sys.executable).parent / (
+        "docling.exe" if sys.platform == "win32"
+        else "docling"
+    )
+
+    if not executable.is_file():
+        raise ConversionError(
+            "Docling CLI tidak ditemukan pada environment Nexus22."
+        )
+
+    with TemporaryDirectory(prefix="docling-output-") as temp:
+        output_dir = Path(temp)
+
+        command = [
+            str(executable),
+            str(path),
+            "--to", "md",
+            "--table-mode", ConverterSettings.load().table_mode,
+            "--output", str(output_dir),
+        ]
+
+        LOGGER.info("Running Docling CLI: %s", command)
+
+        process = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+        if process.stderr:
+            LOGGER.info(process.stderr)
+
+        if process.returncode != 0:
+            raise ConversionError(
+                f"Docling CLI gagal: {process.stderr}"
+            )
+
+        output_file = output_dir / f"{path.stem}.md"
+
+        if not output_file.is_file():
+            raise ConversionError(
+                "Docling CLI tidak menghasilkan Markdown."
+            )
+
+        return output_file.read_text(encoding="utf-8")
 
 
 class ConversionError(ValueError):
@@ -424,16 +478,8 @@ def convert(path, engine, settings=None):
     if suffix == ".docx":
         check_docx(path)
     if engine == "docling":
-        try:
-            converter = docling_converter(path, settings)
-        except ImportError as exc:
-            raise ConversionError("Docling gagal dimuat. Periksa instalasi ekstra docling dan pastikan proyek tidak memiliki file docling.py.") from exc
-        result = converter.convert(path)
-        state = result.status.value
-        if state not in {"success", "partial_success"}:
-            raise ConversionError("Docling gagal membaca dokumen.")
-        content = result.document.export_to_markdown()
-        notes = ["Docling hanya berhasil memproses sebagian dokumen. Periksa hasilnya."] if state == "partial_success" else []
+        content = convert_with_docling_cli(path)
+        notes = []
     elif suffix == ".pdf":
         content, notes = extract_pdf(path)
     elif suffix == ".docx":
