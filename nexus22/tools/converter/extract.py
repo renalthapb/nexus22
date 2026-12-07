@@ -86,6 +86,9 @@ DEFAULTS = {
     "NEXUS22_ALLOW_LIGHT": "false",
     "NEXUS22_CONVERTER_LOG_LEVEL": "INFO",
     "NEXUS22_CONVERTER_DEBUG_ERRORS": "false",
+    "DOCLING_PIPELINE": "standard",
+    "DOCLING_VLM_MODEL": "granite_docling_v2_500m",
+    "DOCLING_VLM_DETAIL": "auto",
 }
 
 
@@ -148,6 +151,9 @@ class ConverterSettings:
     allow_light: bool
     log_level: str
     debug_errors: bool
+    pipeline: str = "standard"
+    vlm_model: str = "granite_docling_v2_500m"
+    vlm_detail: str = "auto"
 
     @classmethod
     def load(cls, root=None):
@@ -179,8 +185,92 @@ class ConverterSettings:
             allow_light=get_bool(v, "NEXUS22_ALLOW_LIGHT"),
             log_level=get_choice(v, "NEXUS22_CONVERTER_LOG_LEVEL", ("debug", "info", "warning", "error")).upper(),
             debug_errors=get_bool(v, "NEXUS22_CONVERTER_DEBUG_ERRORS"),
+            pipeline=get_choice(
+                v,
+                "DOCLING_PIPELINE",
+                ("standard", "vlm"),
+            ),
+            vlm_model=v["DOCLING_VLM_MODEL"].strip(),
+            vlm_detail=get_choice(
+                v,
+                "DOCLING_VLM_DETAIL",
+                ("coarse", "fine", "auto"),
+            ),
         )
 
+
+def create_vlm_converter(settings):
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.accelerator_options import (
+        AcceleratorDevice,
+        AcceleratorOptions,
+    )
+    from docling.datamodel.pipeline_options import (
+        VlmConvertOptions,
+        VlmPipelineOptions,
+    )
+    from docling.datamodel.vlm_engine_options import (
+        TransformersVlmEngineOptions,
+    )
+    from docling.document_converter import (
+        DocumentConverter,
+        PdfFormatOption,
+    )
+    from docling.pipeline.vlm_pipeline import VlmPipeline
+
+    # Load model berdasarkan preset
+    vlm_options = VlmConvertOptions.from_preset(
+        settings.vlm_model,
+        engine_options=TransformersVlmEngineOptions(),
+    )
+
+    # Konfigurasi detail visual Granite Docling v2 500M
+    if settings.vlm_model == "granite_docling_v2_500m":
+        fine_route = {
+            "coarse": False,
+            "fine": True,
+            "auto": "auto",
+        }[settings.vlm_detail]
+
+        vlm_options.model_spec.extra_generation_config.setdefault(
+            "extra_processor_kwargs", {}
+        )["fine_route"] = fine_route
+
+    # Konfigurasi perangkat pemrosesan
+    options = VlmPipelineOptions(
+        vlm_options=vlm_options,
+        accelerator_options=AcceleratorOptions(
+            device=AcceleratorDevice(settings.device),
+            num_threads=settings.cpu_threads,
+        ),
+        enable_remote_services=False,
+    )
+
+    # Direktori model lokal (opsional)
+    if settings.artifacts_path is not None:
+        if not settings.artifacts_path.is_dir():
+            raise ConversionError(
+                "DOCLING_ARTIFACTS_PATH tidak valid."
+            )
+
+        options.artifacts_path = settings.artifacts_path
+
+    LOGGER.info(
+        "Docling VLM: model=%s device=%s threads=%s detail=%s",
+        settings.vlm_model,
+        settings.device,
+        settings.cpu_threads,
+        settings.vlm_detail,
+    )
+
+    return DocumentConverter(
+        format_options={
+            InputFormat.PDF: PdfFormatOption(
+                pipeline_cls=VlmPipeline,
+                pipeline_options=options,
+            )
+        }
+    )
 
 def docling_converter(path, settings=None):
     from docling.document_converter import DocumentConverter, PdfFormatOption
@@ -188,6 +278,10 @@ def docling_converter(path, settings=None):
     settings = settings or ConverterSettings.load()
     if path.suffix.lower() != ".pdf":
         return DocumentConverter()
+
+    # Gunakan VLM jika diaktifkan melalui .env
+    if settings.pipeline == "vlm":
+        return create_vlm_converter(settings)
 
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions

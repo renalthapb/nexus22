@@ -25,8 +25,10 @@ dependencies = [
     "onnxruntime",
 ]
 
-[project.optional-dependencies]
-docling = ["docling[rapidocr]>=2.130,<3"]
+docling = [
+    "docling[rapidocr,vlm]>=2.156.0,<3",
+    "transformers>=5.23.0,<6",
+]
 
 [tool.setuptools.packages.find]
 include = ["nexus22*", "sekrehub*"]

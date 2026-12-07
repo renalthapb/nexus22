@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import os
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -76,7 +77,9 @@ def convert(file: UploadFile = File(...), engine: Literal["auto", "light", "docl
                     capture_output=True,
                     text=True,
                     check=True,
-                    timeout=600,
+                    timeout=int(
+                        os.getenv("NEXUS22_CONVERTER_TIMEOUT", "1800")
+                    ),
                 )
 
                 print("=== CONVERTER DEBUG ===")
