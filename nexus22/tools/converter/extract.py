@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+from importlib import import_module
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -51,11 +52,41 @@ def extract_docx(path):
     return "\n\n".join(blocks), []
 
 
+OCR_SETUP = (
+    "RapidOCR atau ONNX Runtime gagal dimuat. Dari folder Nexus22, jalankan "
+    "uv sync --extra docling, lalu mulai ulang dengan uv run --extra docling python -m nexus22."
+)
+
+
+def load_rapidocr():
+    try:
+        import_module("onnxruntime")
+        return import_module("rapidocr").RapidOCR
+    except (ImportError, OSError) as exc:
+        raise ConversionError(OCR_SETUP) from exc
+
+
+def docling_converter(path):
+    from docling.document_converter import DocumentConverter, PdfFormatOption
+
+    if path.suffix != ".pdf":
+        return DocumentConverter()
+    load_rapidocr()
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
+
+    options = PdfPipelineOptions(do_ocr=True, ocr_options=RapidOcrOptions(backend="onnxruntime"))
+    return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
+
+
 def extract_pdf(path):
     import pymupdf
 
     pages = []
     empty = []
+    recognized = []
+    reader = None
+    ocr_available = True
     with pymupdf.open(path) as document:
         if document.needs_pass:
             raise ConversionError("PDF dilindungi kata sandi. Unggah salinan yang dapat dibuka.")
@@ -77,10 +108,32 @@ def extract_pdf(path):
                 if value:
                     items.append((block["bbox"][1], block["bbox"][0], value))
             text = "\n\n".join(value for _, _, value in sorted(items) if value)
+            if not text.strip() and ocr_available:
+                if reader is None:
+                    try:
+                        factory = load_rapidocr()
+                    except ConversionError:
+                        ocr_available = False
+                    else:
+                        reader = factory()
+                if reader is not None:
+                    scale = min(3.0, 3000 / max(page.rect.width, page.rect.height, 1))
+                    image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB)
+                    result = reader(image.tobytes("png"))
+                    text = "\n".join(result.txts or ()).strip()
+                    if text:
+                        recognized.append(str(number))
             if not text.strip():
                 empty.append(str(number))
             pages.append(text)
     notes = ["Teks tidak terbaca pada halaman " + ", ".join(empty) + ". Coba Docling dengan OCR."] if empty else []
+    if recognized:
+        notes.append("OCR mode ringan membaca halaman " + ", ".join(recognized) +
+                     ". Periksa urutan teks dan susunan tabel pada halaman tersebut.")
+    if empty and not ocr_available:
+        if not any(page.strip() for page in pages):
+            raise ConversionError(OCR_SETUP)
+        notes.append(OCR_SETUP)
     return "\n\n".join(pages), notes
 
 
@@ -100,10 +153,10 @@ def convert(path, engine):
         check_docx(path)
     if engine == "docling":
         try:
-            from docling.document_converter import DocumentConverter
+            converter = docling_converter(path)
         except ImportError as exc:
             raise ConversionError("Docling gagal dimuat. Periksa instalasi ekstra docling dan pastikan proyek tidak memiliki file docling.py.") from exc
-        result = DocumentConverter().convert(path)
+        result = converter.convert(path)
         state = result.status.value
         if state not in {"success", "partial_success"}:
             raise ConversionError("Docling gagal membaca dokumen.")

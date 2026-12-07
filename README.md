@@ -62,9 +62,20 @@ Pilih berkas, tentukan mesin, lalu klik **Konversi ke Markdown**. Hasil dapat di
 | DOCX | Membaca judul, paragraf, dan tabel sesuai urutan dokumen | Mengekspor struktur dokumen ke Markdown |
 | TXT UTF-8 | Mempertahankan isi teks dan pergantian baris | Menggunakan mode ringan melalui pilihan Otomatis |
 
-Mode **Otomatis** memilih Docling untuk PDF dan DOCX jika paket terpasang. Jika konversi Docling gagal, pesan kegagalan ditampilkan dan pengguna dapat memilih mode ringan. Untuk PDF hasil pindai gunakan Docling. Pergantian baris, urutan baca multikolom, dan tabel dengan sel gabungan perlu ditinjau pada pratinjau. Pemrosesan PDF pertama dengan Docling dapat memerlukan unduhan model. Siapkan model terlebih dahulu untuk penggunaan tanpa internet. Hindari nama file lokal `docling.py` karena dapat menutupi paket Docling.
+Mode **Otomatis** memilih Docling untuk PDF dan DOCX jika paket terpasang. Jika konversi Docling gagal, pesan kegagalan ditampilkan dan pengguna dapat memilih mode ringan. Untuk PDF hasil pindai gunakan Docling dengan RapidOCR dan ONNX Runtime. Mode ringan juga dapat memakai RapidOCR pada halaman tanpa teks jika ekstra tersebut terpasang. Mode ringan mengekspor teks OCR per baris dan tidak merekonstruksi tabel hasil pindai. Pergantian baris, urutan baca multikolom, dan tabel dengan sel gabungan perlu ditinjau pada pratinjau. Pemrosesan PDF pertama dengan Docling dapat memerlukan unduhan model. Siapkan model terlebih dahulu untuk penggunaan tanpa internet. Hindari nama file lokal `docling.py` karena dapat menutupi paket Docling.
 
 Batas aplikasi adalah 20 MB per berkas, dua konversi bersamaan per proses server, dan 10 menit per konversi. Konverter ditujukan untuk penggunaan lokal. Dokumen yang dikonversi tidak masuk ke riwayat feed Cyber Blitz.
+
+### Jika muncul “No OCR engine found”
+
+Dari folder proyek yang berisi `pyproject.toml` dan `uv.lock` terbaru, jalankan:
+
+```bash
+uv sync --extra docling
+uv run --extra docling python -m nexus22
+```
+
+Pemeriksaan instalasi: `uv run --extra docling python -c "import rapidocr, onnxruntime; print(onnxruntime.get_available_providers())"`. Untuk instalasi pip, gunakan `python -m pip install -e ".[docling]"` pada environment aplikasi. Untuk PDF dengan lapisan teks, mode ringan dapat berjalan tanpa OCR.
 
 ## Menambahkan alat
 
