@@ -1,0 +1,4 @@
+python-docx==1.2.0
+requests==2.32.5
+urllib3>=2.2,<3
+rss-parser==4.4.1

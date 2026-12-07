@@ -1,0 +1,44 @@
+<div class="workspace">
+  <a class="back" href="/">← Ruang kerja</a>
+  <h1>Konverter Markdown</h1>
+  <p>
+    Unggah dokumen, periksa paragraf dan tabel, lalu unduh hasilnya sebagai
+    berkas .md.
+  </p>
+  <form id="form" class="panel">
+    <h2>Dokumen sumber</h2>
+    <label
+      >Berkas PDF, DOCX, atau TXT<input
+        id="file"
+        name="file"
+        required
+        type="file"
+        accept=".pdf,.docx,.txt"
+    /></label>
+    <p class="hint">
+      Maksimal 20 MB per dokumen. Untuk berkas TXT, gunakan UTF-8.
+    </p>
+    <label
+      >Mesin konversi<select name="engine" id="engine">
+        <option value="auto">Otomatis</option>
+        <option value="light">Mode ringan</option>
+        <option value="docling" id="docling" disabled>Docling</option>
+      </select></label
+    >
+    <p id="info" class="hint"></p>
+    <div class="actions">
+      <button id="convert">Konversi ke Markdown</button>
+    </div>
+  </form>
+  <p role="status" id="status" class="status"></p>
+  <section class="panel" id="result" hidden>
+    <h2>Hasil konversi</h2>
+    <label
+      >Isi Markdown<textarea
+        id="content"
+        rows="15"
+        spellcheck="false"
+      ></textarea></label
+    ><a class="button" id="download">Unduh Markdown</a>
+  </section>
+</div>
