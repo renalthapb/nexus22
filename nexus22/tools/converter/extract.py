@@ -1,7 +1,11 @@
 """Convert local documents. The web handler runs this module in a separate process."""
 import json
+import logging
+import os
 import re
+import shlex
 import sys
+from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -66,17 +70,178 @@ def load_rapidocr():
         raise ConversionError(OCR_SETUP) from exc
 
 
-def docling_converter(path):
+# Configuration: process environment overrides the project's .env file.
+# No additional dependency is required to read these simple KEY=VALUE settings.
+LOGGER = logging.getLogger("nexus22.converter")
+DEFAULTS = {
+    "DOCLING_TABLE_MODEL": "v1",
+    "DOCLING_TABLE_MODE": "accurate",
+    "DOCLING_CELL_MATCHING": "false",
+    "DOCLING_TABLE_STRUCTURE": "true",
+    "DOCLING_OCR_ENABLED": "true",
+    "DOCLING_FULL_PAGE_OCR": "false",
+    "DOCLING_DEVICE": "cpu",
+    "DOCLING_CPU_THREADS": "4",
+    "DOCLING_ARTIFACTS_PATH": "",
+    "NEXUS22_ALLOW_LIGHT": "false",
+    "NEXUS22_CONVERTER_LOG_LEVEL": "INFO",
+    "NEXUS22_CONVERTER_DEBUG_ERRORS": "false",
+}
+
+
+def project_root():
+    module = Path(__file__).resolve()
+    if len(module.parents) > 3 and module.parents[2].name == "nexus22":
+        return module.parents[3]
+    return Path.cwd()
+
+
+def read_config(root):
+    values = dict(DEFAULTS)
+    env_file = root / ".env"
+    if env_file.is_file():
+        for number, raw in enumerate(env_file.read_text(encoding="utf-8-sig").splitlines(), 1):
+            line = raw.strip()
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            key, sep, value = line.partition("=")
+            key = key.strip()
+            if not sep or key not in DEFAULTS:
+                continue
+            try:
+                values[key] = " ".join(shlex.split(value, comments=True, posix=True))
+            except ValueError as exc:
+                raise ConversionError(f"Konfigurasi {key} tidak valid pada .env baris {number}.") from exc
+    for key in DEFAULTS:
+        if key in os.environ:
+            values[key] = os.environ[key]
+    return values
+
+
+def get_bool(values, key):
+    value = values[key].strip().lower()
+    if value in {"true", "1", "yes", "on"}:
+        return True
+    if value in {"false", "0", "no", "off"}:
+        return False
+    raise ConversionError(f"{key} harus true atau false.")
+
+
+def get_choice(values, key, choices):
+    value = values[key].strip().lower()
+    if value not in choices:
+        raise ConversionError(f"{key} harus salah satu dari: {', '.join(choices)}.")
+    return value
+
+
+@dataclass(frozen=True)
+class ConverterSettings:
+    table_model: str
+    table_mode: str
+    cell_matching: bool
+    table_structure: bool
+    ocr_enabled: bool
+    full_page_ocr: bool
+    device: str
+    cpu_threads: int
+    artifacts_path: Path | None
+    allow_light: bool
+    log_level: str
+    debug_errors: bool
+
+    @classmethod
+    def load(cls, root=None):
+        root = Path(root) if root is not None else project_root()
+        v = read_config(root)
+        try:
+            threads = int(v["DOCLING_CPU_THREADS"])
+            if threads < 1:
+                raise ValueError
+        except ValueError as exc:
+            raise ConversionError("DOCLING_CPU_THREADS harus bilangan bulat positif.") from exc
+        raw_path = v["DOCLING_ARTIFACTS_PATH"].strip()
+        artifacts = None
+        if raw_path:
+            artifacts = Path(raw_path).expanduser()
+            if not artifacts.is_absolute():
+                artifacts = root / artifacts
+            artifacts = artifacts.resolve()
+        return cls(
+            table_model=get_choice(v, "DOCLING_TABLE_MODEL", ("v1", "v2")),
+            table_mode=get_choice(v, "DOCLING_TABLE_MODE", ("accurate", "fast")),
+            cell_matching=get_bool(v, "DOCLING_CELL_MATCHING"),
+            table_structure=get_bool(v, "DOCLING_TABLE_STRUCTURE"),
+            ocr_enabled=get_bool(v, "DOCLING_OCR_ENABLED"),
+            full_page_ocr=get_bool(v, "DOCLING_FULL_PAGE_OCR"),
+            device=get_choice(v, "DOCLING_DEVICE", ("cpu", "auto", "cuda", "mps")),
+            cpu_threads=threads,
+            artifacts_path=artifacts,
+            allow_light=get_bool(v, "NEXUS22_ALLOW_LIGHT"),
+            log_level=get_choice(v, "NEXUS22_CONVERTER_LOG_LEVEL", ("debug", "info", "warning", "error")).upper(),
+            debug_errors=get_bool(v, "NEXUS22_CONVERTER_DEBUG_ERRORS"),
+        )
+
+
+def docling_converter(path, settings=None):
     from docling.document_converter import DocumentConverter, PdfFormatOption
 
-    if path.suffix != ".pdf":
+    settings = settings or ConverterSettings.load()
+    if path.suffix.lower() != ".pdf":
         return DocumentConverter()
-    load_rapidocr()
-    from docling.datamodel.base_models import InputFormat
-    from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
 
-    options = PdfPipelineOptions(do_ocr=True, ocr_options=RapidOcrOptions(backend="onnxruntime"))
-    return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
+    from docling.datamodel.pipeline_options import (
+        PdfPipelineOptions, RapidOcrOptions, TableFormerMode,
+    )
+
+    options = PdfPipelineOptions()
+    options.accelerator_options = AcceleratorOptions(
+        device=AcceleratorDevice(settings.device),
+        num_threads=settings.cpu_threads,
+    )
+    options.do_ocr = settings.ocr_enabled
+    options.do_table_structure = settings.table_structure
+    options.do_code_enrichment = False
+    options.do_formula_enrichment = False
+    if settings.artifacts_path is not None:
+        if not settings.artifacts_path.is_dir():
+            raise ConversionError("DOCLING_ARTIFACTS_PATH tidak mengarah ke direktori model yang tersedia.")
+        options.artifacts_path = settings.artifacts_path
+
+    if settings.ocr_enabled:
+        load_rapidocr()
+        options.ocr_options = RapidOcrOptions(
+            backend="onnxruntime",
+            force_full_page_ocr=settings.full_page_ocr,
+        )
+
+    if settings.table_structure:
+        if settings.table_model == "v2":
+            try:
+                from docling.datamodel.pipeline_options import TableStructureV2Options
+            except ImportError as exc:
+                raise ConversionError(
+                    "Versi Docling ini belum menyediakan TableFormer V2. "
+                    "Gunakan DOCLING_TABLE_MODEL=v1 atau perbarui Docling secara terencana."
+                ) from exc
+            options.table_structure_options = TableStructureV2Options(
+                do_cell_matching=settings.cell_matching,
+            )
+        else:
+            options.table_structure_options.mode = TableFormerMode(settings.table_mode)
+            options.table_structure_options.do_cell_matching = settings.cell_matching
+
+    LOGGER.info(
+        "Docling PDF: device=%s threads=%s OCR=%s full_page=%s table=%s model=%s mode=%s matching=%s",
+        settings.device, settings.cpu_threads, settings.ocr_enabled,
+        settings.full_page_ocr, settings.table_structure, settings.table_model,
+        settings.table_mode if settings.table_model == "v1" else "n/a",
+        settings.cell_matching,
+    )
+    return DocumentConverter(format_options={
+        InputFormat.PDF: PdfFormatOption(pipeline_options=options)
+    })
 
 
 def extract_pdf(path):
@@ -148,12 +313,25 @@ def check_docx(path):
         raise ConversionError("Paket DOCX rusak atau formatnya tidak sesuai.") from exc
 
 
-def convert(path, engine):
-    if path.suffix == ".docx":
+def convert(path, engine, settings=None):
+    settings = settings or ConverterSettings.load()
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix not in {".pdf", ".docx", ".txt"}:
+        raise ConversionError("Pilih berkas PDF, DOCX, atau TXT.")
+    if engine not in {"auto", "light", "docling"}:
+        raise ConversionError("Engine konversi tidak dikenal.")
+    if engine == "auto":
+        engine = "light" if suffix == ".txt" else "docling"
+    if suffix in {".pdf", ".docx"} and engine == "light" and not settings.allow_light:
+        raise ConversionError("PDF dan DOCX wajib menggunakan Docling. Pilih engine Docling.")
+    if suffix == ".txt" and engine == "docling":
+        raise ConversionError("TXT dapat dibaca langsung tanpa Docling. Pilih engine auto atau light.")
+    if suffix == ".docx":
         check_docx(path)
     if engine == "docling":
         try:
-            converter = docling_converter(path)
+            converter = docling_converter(path, settings)
         except ImportError as exc:
             raise ConversionError("Docling gagal dimuat. Periksa instalasi ekstra docling dan pastikan proyek tidak memiliki file docling.py.") from exc
         result = converter.convert(path)
@@ -162,9 +340,9 @@ def convert(path, engine):
             raise ConversionError("Docling gagal membaca dokumen.")
         content = result.document.export_to_markdown()
         notes = ["Docling hanya berhasil memproses sebagian dokumen. Periksa hasilnya."] if state == "partial_success" else []
-    elif path.suffix == ".pdf":
+    elif suffix == ".pdf":
         content, notes = extract_pdf(path)
-    elif path.suffix == ".docx":
+    elif suffix == ".docx":
         content, notes = extract_docx(path)
     else:
         try:
@@ -179,12 +357,41 @@ def convert(path, engine):
     return {"markdown": content.rstrip() + "\n", "notes": notes}
 
 
-if __name__ == "__main__":
-    source, engine, output = sys.argv[1:]
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 3:
+        print("Usage: extract.py INPUT ENGINE OUTPUT_JSON", file=sys.stderr)
+        return 2
+    source, engine, output = argv
+    destination = Path(output)
+    settings = None
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        result = convert(Path(source), engine)
+        settings = ConverterSettings.load()
+        logging.getLogger().setLevel(settings.log_level)
+        LOGGER.info("Worker started: engine=%s suffix=%s", engine, Path(source).suffix)
+        result = convert(Path(source), engine, settings)
+        LOGGER.info("Conversion completed")
     except ConversionError as exc:
+        LOGGER.exception("Conversion rejected")
         result = {"error": str(exc)}
+    except (Exception, SystemExit) as exc:
+        LOGGER.exception("Conversion worker failed")
+        if settings is not None and settings.debug_errors:
+            result = {"error": f"{type(exc).__name__}: {exc}"}
+        else:
+            result = {"error": "Konversi gagal. Periksa log server untuk mengetahui penyebabnya."}
+    try:
+        # Publish only complete JSON; the parent process still uses the same protocol.
+        staging = destination.with_name(destination.name + ".tmp")
+        staging.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        staging.replace(destination)
+        LOGGER.info("Worker result written")
     except Exception:
-        result = {"error": "Konversi gagal. Periksa integritas berkas dan ketersediaan model jika menggunakan Docling."}
-    Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        LOGGER.exception("Failed to write result JSON")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

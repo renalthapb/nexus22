@@ -65,15 +65,67 @@ def convert(file: UploadFile = File(...), engine: Literal["auto", "light", "docl
             if not total:
                 raise HTTPException(422, "Berkas kosong.")
             try:
-                subprocess.run([sys.executable, str(Path(__file__).with_name("extract.py")),
-                                str(source), engine, str(output)], check=True, timeout=600)
+                process = subprocess.run(
+                    [
+                        sys.executable,
+                        str(Path(__file__).with_name("extract.py")),
+                        str(source),
+                        engine,
+                        str(output),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=600,
+                )
+
+                print("=== CONVERTER DEBUG ===")
+                print("Engine:", engine)
+                print("Return Code:", process.returncode)
+                print("STDOUT:", process.stdout)
+                print("STDERR:", process.stderr)
+                print("Output Path:", output)
+                print("Output Exists:", output.exists())
+                print("Directory Contents:", list(root.iterdir()))
+
             except subprocess.TimeoutExpired as exc:
-                raise HTTPException(504, "Konversi melebihi 10 menit. Coba dokumen yang lebih kecil.") from exc
+                raise HTTPException(
+                    504,
+                    "Konversi melebihi 10 menit."
+                ) from exc
+
             except subprocess.CalledProcessError as exc:
-                raise HTTPException(422, "Proses konversi terhenti. Periksa berkas dan memori yang tersedia.") from exc
-            result = json.loads(output.read_text(encoding="utf-8"))
+                print("Return Code:", exc.returncode)
+                print("STDOUT:", exc.stdout)
+                print("STDERR:", exc.stderr)
+
+                raise HTTPException(
+                    500,
+                    "Proses konversi gagal. Periksa log server."
+                ) from exc
+
+            if not output.is_file():
+                raise HTTPException(
+                    500,
+                    "Subprocess selesai tetapi tidak menghasilkan result.json."
+                )
+
+            result = json.loads(
+                output.read_text(encoding="utf-8")
+            )
+
             if "error" in result:
                 raise HTTPException(422, result["error"])
+#            try:
+#                subprocess.run([sys.executable, str(Path(__file__).with_name("extract.py")),
+#                                str(source), engine, str(output)], check=True, timeout=600)
+#            except subprocess.TimeoutExpired as exc:
+#                raise HTTPException(504, "Konversi melebihi 10 menit. Coba dokumen yang lebih kecil.") from exc
+#            except subprocess.CalledProcessError as exc:
+#                raise HTTPException(422, "Proses konversi terhenti. Periksa berkas dan memori yang tersedia.") from exc
+#            result = json.loads(output.read_text(encoding="utf-8"))
+#            if "error" in result:
+#                raise HTTPException(422, result["error"])
             return {**result, "filename": Path(name).stem + ".md",
                     "engine": "Docling" if engine == "docling" else "Mode ringan"}
     finally:
