@@ -1,4 +1,5 @@
 """Local document conversion using the Docling executable in this environment."""
+import json
 import logging
 import os
 import subprocess
@@ -9,7 +10,8 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 LOGGER = logging.getLogger(__name__)
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = next((parent for parent in Path(__file__).resolve().parents
+             if (parent / 'pyproject.toml').is_file()), Path.cwd())
 
 class ConversionError(ValueError):
     pass
@@ -68,12 +70,14 @@ class ConverterSettings:
     timeout: int
     log_level: str
     debug_errors: bool
+    auto_download: bool = True
 
     @classmethod
     def load(cls):
         raw = os.getenv('DOCLING_ARTIFACTS_PATH', '').strip()
         artifacts = None
-        if raw:
+        auto_download = boolean('DOCLING_AUTO_DOWNLOAD', True)
+        if raw and not auto_download:
             path = Path(raw).expanduser()
             artifacts = (path if path.is_absolute() else ROOT / path).resolve()
         return cls(
@@ -91,6 +95,7 @@ class ConverterSettings:
             timeout=positive_int('NEXUS22_CONVERTER_TIMEOUT', 1800),
             log_level=choice('NEXUS22_CONVERTER_LOG_LEVEL', 'info', ('debug', 'info', 'warning', 'error')).upper(),
             debug_errors=boolean('NEXUS22_CONVERTER_DEBUG_ERRORS', False),
+            auto_download=auto_download,
         )
 
 
@@ -99,7 +104,9 @@ def build_command(executable, source, output, settings):
            '--output', str(output.resolve()), '--device', settings.device,
            '--num-threads', str(settings.threads), '--no-enable-remote-services',
            '--no-allow-external-plugins']
-    if settings.artifacts_path is not None:
+    if not settings.auto_download:
+        if settings.artifacts_path is None:
+            raise ConversionError('Isi DOCLING_ARTIFACTS_PATH saat DOCLING_AUTO_DOWNLOAD=false.')
         if not settings.artifacts_path.is_dir():
             raise ConversionError('DOCLING_ARTIFACTS_PATH bukan direktori model yang tersedia.')
         cmd += ['--artifacts-path', str(settings.artifacts_path)]
@@ -131,20 +138,41 @@ def build_command(executable, source, output, settings):
     return cmd
 
 
-def convert_with_docling_cli(path, settings):
+def model_environment(settings):
+    """Keep cache resolution under Docling's control in automatic mode."""
+    env = os.environ.copy()
+    # Never let a blank or stale artifact directory leak into Docling settings.
+    env.pop('DOCLING_ARTIFACTS_PATH', None)
+    env['HF_HUB_OFFLINE'] = '0' if settings.auto_download else '1'
+    env['TRANSFORMERS_OFFLINE'] = '0' if settings.auto_download else '1'
+    # CLI runs in a temporary directory; make configured relative caches absolute.
+    for key in ('HF_HOME', 'HF_HUB_CACHE', 'XDG_CACHE_HOME', 'TRANSFORMERS_CACHE'):
+        raw = env.get(key, '').strip()
+        if not raw:
+            env.pop(key, None)
+            continue
+        path = Path(raw).expanduser()
+        env[key] = str((path if path.is_absolute() else ROOT / path).resolve())
+    return env
+
+
+def convert_with_docling_cli(path, settings=None):
+    path = Path(path).resolve()
+    settings = settings or ConverterSettings.load()
     executable = docling_executable()
     if not executable.is_file():
         raise ConversionError('Docling CLI tidak ditemukan. Jalankan uv sync --extra docling.')
-    env = os.environ.copy()
-    # Nexus22 handles this variable itself. Never forward a blank value as Path('.').
-    env.pop('DOCLING_ARTIFACTS_PATH', None)
+    env = model_environment(settings)
+    LOGGER.info('Docling model mode: %s; HF_HOME=%s',
+                'auto-download/cache' if settings.auto_download else 'local artifacts',
+                env.get('HF_HOME', '(default cache)'))
     LOGGER.setLevel(settings.log_level)
     with TemporaryDirectory(prefix='docling-output-') as temp:
         output = Path(temp)
         cmd = build_command(executable, path, output, settings)
         LOGGER.info('Docling CLI: %s', cmd)
         try:
-            result = subprocess.run(cmd, env=env, capture_output=True, text=True,
+            result = subprocess.run(cmd, env=env, cwd=output, capture_output=True, text=True,
                                     encoding='utf-8', errors='replace', timeout=settings.timeout)
         except subprocess.TimeoutExpired as exc:
             raise ConversionTimeout(f'Konversi melebihi {settings.timeout} detik.') from exc
@@ -156,7 +184,13 @@ def convert_with_docling_cli(path, settings):
         if result.returncode != 0:
             diagnostic = (result.stderr + '\n' + result.stdout).strip()
             if 'artifacts not found or incomplete' in diagnostic.lower():
-                message = 'Model RapidOCR belum lengkap. Periksa DOCLING_ARTIFACTS_PATH dan unduh model sesuai log server.'
+                message = ('Model RapidOCR belum lengkap. Periksa akses internet, cache dan log server.'
+                           if settings.auto_download else
+                           'Model RapidOCR belum lengkap. Periksa DOCLING_ARTIFACTS_PATH dan unduh model sesuai log server.')
+            elif any(token in diagnostic.lower() for token in ('model.safetensors', 'pytorch_model.bin', 'localentrynotfounderror', 'offlinemodeisenabled')):
+                message = ('Bobot model Docling tidak tersedia. Periksa akses internet dan cache model.'
+                           if settings.auto_download else
+                           'Bobot model Docling tidak tersedia di direktori lokal. Periksa artifacts path atau aktifkan DOCLING_AUTO_DOWNLOAD.')
             else:
                 message = f'Docling CLI gagal (exit code {result.returncode}). Periksa log server.'
             if settings.debug_errors:
@@ -204,3 +238,65 @@ def convert(path, engine='auto', settings=None):
     if not content.strip():
         raise ConversionError('Tidak ada teks yang dapat diekspor.')
     return {'markdown': content.rstrip() + '\n', 'notes': []}
+
+
+def load_project_env():
+    """Standalone worker compatibility; process environment takes precedence."""
+    import re
+    env_file = ROOT / '.env'
+    if not env_file.is_file():
+        return
+    for raw in env_file.read_text(encoding='utf-8-sig').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[7:].lstrip()
+        key, sep, value = line.partition('=')
+        key = key.strip()
+        if not sep or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        elif ' #' in value:
+            value = value.split(' #', 1)[0].rstrip()
+        os.environ.setdefault(key, value)
+
+
+def main(argv=None):
+    """Support older Nexus22 routers invoking extract.py INPUT ENGINE OUTPUT_JSON."""
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 3:
+        print('Usage: converter.py INPUT ENGINE OUTPUT_JSON', file=sys.stderr)
+        return 2
+    source, engine, output = argv
+    destination = Path(output)
+    settings = None
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+    try:
+        load_project_env()
+        settings = ConverterSettings.load()
+        logging.getLogger().setLevel(settings.log_level)
+        result = convert(source, engine, settings)
+        LOGGER.info('Conversion completed')
+    except ConversionError as exc:
+        LOGGER.error('Conversion rejected: %s', exc)
+        result = {'error': str(exc)}
+    except Exception as exc:
+        LOGGER.exception('Conversion worker failed')
+        result = {'error': (f'{type(exc).__name__}: {exc}' if settings and settings.debug_errors
+                            else 'Konversi gagal. Periksa log server.')}
+    try:
+        staging = destination.with_name(destination.name + '.tmp')
+        staging.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+        staging.replace(destination)
+        LOGGER.info('Worker result written (success=%s)', 'error' not in result)
+    except OSError:
+        LOGGER.exception('Failed to write result JSON')
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
