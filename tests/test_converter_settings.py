@@ -162,6 +162,33 @@ class ConverterSettingsTests(unittest.TestCase):
                 convert_with_docling_cli(self.root / "input.pdf", ConverterSettings.load(self.root))
             self.assertNotIn("private-path-and-token", str(error.exception))
 
+    def test_cli_failure_logs_both_streams_at_error_level(self):
+        with patch("nexus22.tools.converter.extract.docling_executable", return_value=Path(sys.executable)), \
+             patch("nexus22.tools.converter.extract.subprocess.run", return_value=subprocess.CompletedProcess([], 2, "CLI stdout diagnostic", "CLI stderr diagnostic")):
+            with self.assertLogs("nexus22.converter", level="ERROR") as captured:
+                with self.assertRaises(ConversionError) as error:
+                    convert_with_docling_cli(self.root / "input.pdf", ConverterSettings.load(self.root))
+            logs = "\n".join(captured.output)
+            self.assertIn("CLI stdout diagnostic", logs)
+            self.assertIn("CLI stderr diagnostic", logs)
+            self.assertIn("exit=2", str(error.exception))
+            self.assertNotIn("CLI stdout diagnostic", str(error.exception))
+            self.assertNotIn("CLI stderr diagnostic", str(error.exception))
+
+    def test_handled_worker_error_is_visible_in_server_error_log(self):
+        def run(command, **kwargs):
+            Path(command[-1]).write_text(json.dumps({"error": "Docling CLI gagal (exit=2)."}))
+            return subprocess.CompletedProcess(command, 0, "worker stdout diagnostic", "worker stderr diagnostic")
+        with patch("nexus22.tools.converter.run_worker", side_effect=run):
+            with self.assertLogs("nexus22.converter", level="ERROR") as captured:
+                response = self.client.post(BASE + "convert", files={"file": ("input.txt", b"ok")})
+        self.assertEqual(response.status_code, 422)
+        logs = "\n".join(captured.output)
+        self.assertIn("worker stdout diagnostic", logs)
+        self.assertIn("worker stderr diagnostic", logs)
+        self.assertNotIn("worker stdout diagnostic", response.text)
+        self.assertNotIn("worker stderr diagnostic", response.text)
+
     @unittest.skipIf(os.name == "nt", "POSIX process-group assertion")
     def test_timeout_stops_child_process(self):
         marker = self.root / "child-completed"

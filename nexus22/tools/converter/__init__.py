@@ -138,8 +138,6 @@ def convert(file: UploadFile = File(...), engine: Literal["auto", "light", "docl
                      str(source), engine, str(output)],
                     env={**os.environ, **values}, timeout=settings.timeout,
                 )
-                if process.stderr:
-                    logger.log(getattr(logging, settings.log_level), "Converter worker: %s", process.stderr)
             except subprocess.TimeoutExpired as exc:
                 raise HTTPException(504, f"Konversi melebihi {settings.timeout} detik. Coba dokumen yang lebih kecil atau sesuaikan batas waktu.") from exc
             except subprocess.CalledProcessError as exc:
@@ -151,7 +149,13 @@ def convert(file: UploadFile = File(...), engine: Literal["auto", "light", "docl
                 logger.exception("Invalid converter result")
                 raise HTTPException(500, "Proses konversi tidak menghasilkan keluaran yang valid.") from exc
             if "error" in result:
+                # A handled conversion failure produces result.json and worker
+                # exit 0. Its diagnostics must still reach the server ERROR log.
+                logger.error("Converter rejected input: %s\nSTDOUT:\n%s\nSTDERR:\n%s",
+                             result["error"], process.stdout, process.stderr)
                 raise HTTPException(422, result["error"])
+            if process.stderr:
+                logger.log(getattr(logging, settings.log_level), "Converter worker: %s", process.stderr)
             return {**result, "filename": Path(name).stem + ".md",
                     "engine": "Docling CLI" if engine == "docling" else "Mode ringan"}
     finally:

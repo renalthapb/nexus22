@@ -69,11 +69,17 @@ def convert_with_docling_cli(path: Path, settings=None):
             errors="replace",
         )
 
+        if process.returncode != 0:
+            # CLI errors may be written to either stream. Keep the actual
+            # diagnostic on the server, even when INFO logging is disabled.
+            LOGGER.error("Docling CLI failed (exit=%s). Command: %s\nSTDOUT:\n%s\nSTDERR:\n%s",
+                         process.returncode, command, process.stdout, process.stderr)
+            raise ConversionError(
+                f"Docling CLI gagal (exit={process.returncode}). "
+                "Detail penyebab tersedia pada log ERROR server bertanda 'Docling CLI failed'."
+            )
         if process.stderr:
             LOGGER.info(process.stderr)
-
-        if process.returncode != 0:
-            raise ConversionError("Docling CLI gagal. Periksa log server dan pastikan versi Docling minimal 2.156.0 serta model tersedia.")
 
         output_file = output_dir / f"{path.stem}.md"
 
