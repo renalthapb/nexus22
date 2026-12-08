@@ -1,0 +1,2119 @@
+diff --git a/.env.example b/.env.example
+index 311ffb217029750d8ab9c78301aa2e7950258c21..3115d69d26f61f75bb98df1ef759f994b38aedc0 100644
+--- a/.env.example
++++ b/.env.example
+@@ -29,7 +29,8 @@ DOCLING_PIPELINE=vlm
+ # VLM Model Preset
+ DOCLING_VLM_MODEL=granite_docling_v2_500m
+ 
+-# VLM Detail Level: coarse | fine | auto
++# Legacy native-Python option. Docling CLI does not expose this setting;
++# it is NOT applied by the web converter. Keep auto.
+ DOCLING_VLM_DETAIL=auto
+ 
+ # Table Recognition
+@@ -47,9 +48,17 @@ DOCLING_ARTIFACTS_PATH=
+ DOCLING_DEVICE=cpu
+ DOCLING_CPU_THREADS=8
+ 
+-# Conversion timeout (seconds)
++# Conversion timeout (30-7200 seconds)
+ NEXUS22_CONVERTER_TIMEOUT=1800
+ 
++# Optional server-only location for persistent web settings.
++# Defaults to data/converter inside the project. Back up this directory.
++# NEXUS22_CONVERTER_DATA_DIR=/path/to/nexus22-data/converter
++
++# Safe converter options above (except ARTIFACTS_PATH and VLM_DETAIL) and
++# ALLOW_LIGHT below can be overridden from the web. Web overrides take priority
++# until reset from the converter page; .env is never rewritten by the web UI.
++
+ # Converter Settings
+ NEXUS22_ALLOW_LIGHT=false
+ NEXUS22_CONVERTER_LOG_LEVEL=INFO
+diff --git a/README.md b/README.md
+index afb57413f0af3c57c3ecd44b4b1fe50e85ec81e5..a4df7b9a6096347465ee330578eafc59aafaf203 100644
+--- a/README.md
++++ b/README.md
+@@ -63,9 +63,33 @@ Pilih berkas, tentukan mesin, lalu klik **Konversi ke Markdown**. Hasil dapat di
+ | DOCX | Membaca judul, paragraf, dan tabel sesuai urutan dokumen | Mengekspor struktur dokumen ke Markdown |
+ | TXT UTF-8 | Mempertahankan isi teks dan pergantian baris | Menggunakan mode ringan melalui pilihan Otomatis |
+ 
+-Mode **Otomatis** memilih Docling untuk PDF dan DOCX jika paket terpasang. Jika konversi Docling gagal, pesan kegagalan ditampilkan dan pengguna dapat memilih mode ringan. Untuk PDF hasil pindai gunakan Docling dengan RapidOCR dan ONNX Runtime. Mode ringan juga dapat memakai RapidOCR pada halaman tanpa teks jika ekstra tersebut terpasang. Mode ringan mengekspor teks OCR per baris dan tidak merekonstruksi tabel hasil pindai. Pergantian baris, urutan baca multikolom, dan tabel dengan sel gabungan perlu ditinjau pada pratinjau. Pemrosesan PDF pertama dengan Docling dapat memerlukan unduhan model. Siapkan model terlebih dahulu untuk penggunaan tanpa internet. Hindari nama file lokal `docling.py` karena dapat menutupi paket Docling.
++Mode **Otomatis** memilih **Docling CLI** untuk PDF dan DOCX; TXT dibaca langsung. CLI harus berada di virtual environment yang sama dengan Nexus22. Jika CLI belum terpasang, mode ringan untuk PDF/DOCX hanya tersedia jika `NEXUS22_ALLOW_LIGHT=true`. Kegagalan Docling ditampilkan tanpa penggantian mesin secara otomatis. Untuk PDF hasil pindai gunakan pipeline standard dengan RapidOCR dan ONNX Runtime, atau pipeline VLM dengan model yang sesuai. Mode ringan juga dapat memakai RapidOCR pada halaman tanpa teks jika ekstra tersebut terpasang. Mode ringan mengekspor teks OCR per baris dan tidak merekonstruksi tabel hasil pindai. Pergantian baris, urutan baca multikolom, dan tabel dengan sel gabungan perlu ditinjau pada pratinjau. Pemrosesan PDF pertama dengan Docling dapat memerlukan unduhan model. Siapkan model terlebih dahulu untuk penggunaan tanpa internet. Hindari nama file lokal `docling.py` karena dapat menutupi paket Docling.
+ 
+-Batas aplikasi adalah 20 MB per berkas, dua konversi bersamaan per proses server, dan 10 menit per konversi. Konverter ditujukan untuk penggunaan lokal. Dokumen yang dikonversi tidak masuk ke riwayat feed Cyber Blitz.
++Batas aplikasi adalah 20 MB per berkas, dua konversi bersamaan per proses server, dan batas waktu awal 1.800 detik (30 menit) per konversi. Batas waktu dapat diatur dari web antara 30–7.200 detik. Saat batas waktu tercapai, worker beserta proses Docling dihentikan. Konverter ditujukan untuk penggunaan lokal. Dokumen yang dikonversi tidak masuk ke riwayat feed Cyber Blitz.
++
++### Pengaturan konverter dari web
++
++Buka **Konverter Markdown → Pengaturan konversi**, ubah parameter, lalu klik **Simpan pengaturan**. Perubahan berlaku untuk semua pengguna mulai konversi berikutnya tanpa restart. Konversi yang sedang berjalan tetap menggunakan konfigurasi saat dimulai. Form menandai sumber nilai sebagai **Konfigurasi server** atau **Tersimpan di web**; perubahan yang belum disimpan harus disimpan atau dibatalkan sebelum konversi.
++
++Urutan prioritas: **pengaturan web → environment proses → `.env` → bawaan aplikasi**. Tombol **Kembali ke konfigurasi server** menghapus seluruh override web konverter. Jika `.env` diubah saat server sudah berjalan, restart tetap diperlukan untuk memuat ulang environment proses. Web tidak mengubah berkas `.env`.
++
++| Pengaturan web | Variabel konfigurasi | Penerapan |
++| --- | --- | --- |
++| Pipeline PDF | `DOCLING_PIPELINE` | `--pipeline standard` atau `vlm` |
++| Preset VLM lokal | `DOCLING_VLM_MODEL` | `--vlm-model`, hanya PDF dengan pipeline VLM |
++| Perangkat dan thread | `DOCLING_DEVICE`, `DOCLING_CPU_THREADS` | `--device`, `--num-threads`; thread 1–128 |
++| OCR dan OCR seluruh halaman | `DOCLING_OCR_ENABLED`, `DOCLING_FULL_PAGE_OCR` | `--ocr/--no-ocr`, RapidOCR, `--ocr-mode`; PDF standard |
++| Struktur dan model tabel | `DOCLING_TABLE_STRUCTURE`, `DOCLING_TABLE_MODEL` | `--tables/--no-tables`, `--table-structure-engine`; PDF standard |
++| Mode tabel V1 | `DOCLING_TABLE_MODE` | `--table-mode accurate/fast`; tidak dipakai oleh V2 |
++| Pencocokan sel | `DOCLING_CELL_MATCHING` | `--table-structure-option do_cell_matching=true/false` |
++| Batas waktu | `NEXUS22_CONVERTER_TIMEOUT` | Tenggat worker dan proses turunannya, 30–7.200 detik |
++| Izin mode ringan | `NEXUS22_ALLOW_LIGHT` | Mengizinkan mode ringan untuk PDF/DOCX; TXT selalu tersedia |
++
++Opsi pipeline, OCR, dan tabel PDF tidak mengubah pembaca DOCX. Pada pipeline VLM, opsi OCR/tabel standard tetap disimpan tetapi tidak diterapkan; kontrol yang tidak relevan dinonaktifkan di formulir. `DOCLING_VLM_DETAIL` merupakan opsi implementasi Python lama dan **tidak tersedia melalui CLI**. `DOCLING_ARTIFACTS_PATH` tetap diteruskan ke CLI dari konfigurasi server, tetapi path tersebut tidak ditampilkan atau disunting di web. API key, host/port, lokasi penyimpanan, tingkat log, dan debug error juga tetap dikelola di server.
++
++Pengaturan tersimpan di `data/converter/settings.sqlite3`, terpisah dari data Cyber Blitz. Cadangkan folder ini untuk mempertahankan pengaturan ketika memperbarui instalasi. Lokasi dapat diubah melalui `NEXUS22_CONVERTER_DATA_DIR` di server; beberapa worker server harus memakai direktori yang sama. API hanya menerima parameter pada daftar di atas, dengan tipe dan batas yang divalidasi. Aplikasi belum memiliki autentikasi: semua pengguna yang dapat mengakses aplikasi dapat mengubah pengaturan bersama. Batasi akses aplikasi sesuai pengguna yang berwenang; pemeriksaan origin bukan pengganti autentikasi.
++
++Pemetaan CLI mengikuti [Docling v2.156.0](https://github.com/docling-project/docling/blob/v2.156.0/docling/cli/main.py). Gunakan `uv sync --extra docling` untuk memasang versi yang memenuhi kebutuhan proyek. Preset model harus tersedia pada instalasi tersebut; opsi perangkat tidak memasang driver atau menyediakan GPU. Pengaturan `.env` yang sebelumnya belum diteruskan oleh pemanggilan CLI kini benar-benar diterapkan, termasuk `DOCLING_PIPELINE=vlm` jika nilai itu sudah ada.
+ 
+ ### Jika muncul “No OCR engine found”
+ 
+diff --git a/nexus22/static/base.css b/nexus22/static/base.css
+index 9e8be3e8561d6c0a33e7bdeff229152bcdc7d997..34f629bc885309170d630f6d0de73b1976213ca8 100644
+--- a/nexus22/static/base.css
++++ b/nexus22/static/base.css
+@@ -83,3 +83,18 @@ button:disabled { opacity: .55; cursor: wait; }
+   .tool-card { transition: none; }
+   .tool-card:hover { transform: none; }
+ }
++
++.converter-settings summary { cursor: pointer; font-size: 1.15rem; font-weight: 650; }
++.converter-settings summary .hint { display: block; font-weight: 400; margin-top: 5px; color: var(--muted); }
++.converter-settings p { margin-top: 12px; }
++.converter-settings fieldset { border: 1px solid var(--border); border-radius: 9px; margin: 20px 0; padding: 12px 18px 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
++.converter-settings legend { font-weight: 650; padding: 0 6px; }
++.converter-settings label { min-width: 0; }
++.converter-settings .check-setting input { display: block; width: 22px; height: 22px; accent-color: #104e60; }
++.converter-settings .setting-source { display: block; color: var(--muted); font-weight: 400; margin-top: 5px; }
++.converter-settings input:disabled, .converter-settings select:disabled { background: #f0f3f5; color: #687c88; }
++.converter-settings .actions { display: flex; flex-wrap: wrap; gap: 10px; }
++.converter-settings .secondary { background: #e8f0f3; color: #104e60; }
++@media(max-width: 680px) {
++  .converter-settings fieldset { grid-template-columns: 1fr; }
++}
+diff --git a/nexus22/tools/converter/__init__.py b/nexus22/tools/converter/__init__.py
+index c5c8c3a09b65f9bb40a375e34c8cae585b59dc74..6fb8a2601382912fb5c1adb0f512082d99aa9d7a 100644
+--- a/nexus22/tools/converter/__init__.py
++++ b/nexus22/tools/converter/__init__.py
+@@ -1,16 +1,21 @@
+ import json
++import logging
++import os
++import sqlite3
+ import subprocess
+ import sys
+-import os
+-from importlib.util import find_spec
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+ from threading import BoundedSemaphore
+ from typing import Literal
++from urllib.parse import urlsplit
+ 
+-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
++from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+ 
+ from ...core import Tool, page
++from .extract import ConversionError, docling_executable
++from .process import run_worker
++from .settings import SettingsStore
+ 
+ router = APIRouter()
+ web = Path(__file__).parent / "web"
+@@ -19,6 +24,7 @@ tool = Tool("markdown", "Konverter Markdown",
+             router, web, "markdown", 20)
+ limit = 20 * 1024**2
+ slots = BoundedSemaphore(2)
++logger = logging.getLogger("nexus22.converter")
+ 
+ 
+ @router.get("/")
+@@ -28,13 +34,63 @@ def editor():
+ 
+ 
+ def has_docling():
+-    spec = find_spec("docling")
+-    return bool(spec and spec.submodule_search_locations)
++    return docling_executable().is_file()
++
++
++def settings_response(action):
++    try:
++        return {"docling": has_docling(), **action()}
++    except ConversionError as exc:
++        raise HTTPException(422, str(exc)) from exc
++    except (OSError, sqlite3.Error, json.JSONDecodeError) as exc:
++        logger.exception("Cannot access converter settings")
++        raise HTTPException(503, "Pengaturan konverter tidak dapat dibaca atau disimpan. Periksa log server.") from exc
+ 
+ 
+ @router.get("/config")
+ def config():
+-    return {"docling": has_docling()}
++    return settings_response(SettingsStore().get)
++
++
++async def settings_body(request):
++    # The custom header cannot be sent by a cross-origin HTML form. No CORS is
++    # enabled here; Origin/Referer checks also reject cross-origin script calls.
++    if request.headers.get("X-Nexus22-Settings") != "1":
++        raise HTTPException(403, "Simpan pengaturan melalui halaman Nexus22.")
++    if request.headers.get("sec-fetch-site") == "cross-site":
++        raise HTTPException(403, "Permintaan lintas situs ditolak.")
++    origin = request.headers.get("origin") or request.headers.get("referer")
++    if origin:
++        parsed = urlsplit(origin)
++        if (parsed.scheme, parsed.netloc) != (request.url.scheme, request.url.netloc):
++            raise HTTPException(403, "Permintaan lintas situs ditolak.")
++    if request.headers.get("content-type", "").split(";", 1)[0].strip() != "application/json":
++        raise HTTPException(415, "Gunakan JSON untuk pengaturan.")
++    body = bytearray()
++    async for chunk in request.stream():
++        body.extend(chunk)
++        if len(body) > 8192:
++            raise HTTPException(413, "Pengaturan melebihi batas ukuran.")
++    try:
++        data = json.loads(body)
++    except (ValueError, UnicodeDecodeError) as exc:
++        raise HTTPException(422, "JSON pengaturan tidak valid.") from exc
++    if not isinstance(data, dict):
++        raise HTTPException(422, "Pengaturan harus berupa objek JSON.")
++    return data
++
++
++@router.post("/settings")
++async def save_settings(request: Request):
++    values = await settings_body(request)
++    return settings_response(lambda: SettingsStore().save(values))
++
++
++@router.post("/settings/reset")
++async def reset_settings(request: Request):
++    if await settings_body(request):
++        raise HTTPException(422, "Reset tidak menerima parameter.")
++    return settings_response(SettingsStore().reset)
+ 
+ 
+ @router.post("/convert")
+@@ -45,10 +101,19 @@ def convert(file: UploadFile = File(...), engine: Literal["auto", "light", "docl
+         raise HTTPException(415, "Pilih berkas PDF, DOCX, atau TXT.")
+     if file.size and file.size > limit:
+         raise HTTPException(413, "Ukuran maksimum 20 MB.")
++    try:
++        settings, values = SettingsStore().snapshot()
++    except (ConversionError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
++        logger.exception("Cannot load converter settings")
++        raise HTTPException(503, "Konfigurasi konverter tidak valid. Periksa pengaturan atau log server.") from exc
+     if engine == "auto":
+-        engine = "docling" if suffix != ".txt" and has_docling() else "light"
++        engine = "light" if suffix == ".txt" else "docling"
++        if engine == "docling" and not has_docling() and settings.allow_light:
++            engine = "light"
+     if engine == "docling" and (suffix == ".txt" or not has_docling()):
+-        raise HTTPException(422, "Docling memerlukan instalasi tambahan dan berkas PDF atau DOCX.")
++        raise HTTPException(422, "Docling CLI memerlukan instalasi tambahan dan berkas PDF atau DOCX.")
++    if engine == "light" and suffix != ".txt" and not settings.allow_light:
++        raise HTTPException(422, "Mode ringan untuk PDF/DOCX belum diizinkan pada pengaturan.")
+     if not slots.acquire(blocking=False):
+         raise HTTPException(429, "Dua konversi sedang berjalan. Coba lagi setelah salah satunya selesai.")
+     try:
+@@ -66,70 +131,28 @@ def convert(file: UploadFile = File(...), engine: Literal["auto", "light", "docl
+             if not total:
+                 raise HTTPException(422, "Berkas kosong.")
+             try:
+-                process = subprocess.run(
+-                    [
+-                        sys.executable,
+-                        str(Path(__file__).with_name("extract.py")),
+-                        str(source),
+-                        engine,
+-                        str(output),
+-                    ],
+-                    capture_output=True,
+-                    text=True,
+-                    check=True,
+-                    timeout=int(
+-                        os.getenv("NEXUS22_CONVERTER_TIMEOUT", "1800")
+-                    ),
++                # Pass a request-local snapshot. Never mutate os.environ: other
++                # requests and server workers must keep independent settings.
++                process = run_worker(
++                    [sys.executable, str(Path(__file__).with_name("extract.py")),
++                     str(source), engine, str(output)],
++                    env={**os.environ, **values}, timeout=settings.timeout,
+                 )
+-
+-                print("=== CONVERTER DEBUG ===")
+-                print("Engine:", engine)
+-                print("Return Code:", process.returncode)
+-                print("STDOUT:", process.stdout)
+-                print("STDERR:", process.stderr)
+-                print("Output Path:", output)
+-                print("Output Exists:", output.exists())
+-                print("Directory Contents:", list(root.iterdir()))
+-
++                if process.stderr:
++                    logger.log(getattr(logging, settings.log_level), "Converter worker: %s", process.stderr)
+             except subprocess.TimeoutExpired as exc:
+-                raise HTTPException(
+-                    504,
+-                    "Konversi melebihi 10 menit."
+-                ) from exc
+-
++                raise HTTPException(504, f"Konversi melebihi {settings.timeout} detik. Coba dokumen yang lebih kecil atau sesuaikan batas waktu.") from exc
+             except subprocess.CalledProcessError as exc:
+-                print("Return Code:", exc.returncode)
+-                print("STDOUT:", exc.stdout)
+-                print("STDERR:", exc.stderr)
+-
+-                raise HTTPException(
+-                    500,
+-                    "Proses konversi gagal. Periksa log server."
+-                ) from exc
+-
+-            if not output.is_file():
+-                raise HTTPException(
+-                    500,
+-                    "Subprocess selesai tetapi tidak menghasilkan result.json."
+-                )
+-
+-            result = json.loads(
+-                output.read_text(encoding="utf-8")
+-            )
+-
++                logger.error("Converter worker failed: %s", exc.stderr)
++                raise HTTPException(500, "Proses konversi gagal. Periksa log server.") from exc
++            try:
++                result = json.loads(output.read_text(encoding="utf-8"))
++            except (OSError, ValueError) as exc:
++                logger.exception("Invalid converter result")
++                raise HTTPException(500, "Proses konversi tidak menghasilkan keluaran yang valid.") from exc
+             if "error" in result:
+                 raise HTTPException(422, result["error"])
+-#            try:
+-#                subprocess.run([sys.executable, str(Path(__file__).with_name("extract.py")),
+-#                                str(source), engine, str(output)], check=True, timeout=600)
+-#            except subprocess.TimeoutExpired as exc:
+-#                raise HTTPException(504, "Konversi melebihi 10 menit. Coba dokumen yang lebih kecil.") from exc
+-#            except subprocess.CalledProcessError as exc:
+-#                raise HTTPException(422, "Proses konversi terhenti. Periksa berkas dan memori yang tersedia.") from exc
+-#            result = json.loads(output.read_text(encoding="utf-8"))
+-#            if "error" in result:
+-#                raise HTTPException(422, result["error"])
+             return {**result, "filename": Path(name).stem + ".md",
+-                    "engine": "Docling" if engine == "docling" else "Mode ringan"}
++                    "engine": "Docling CLI" if engine == "docling" else "Mode ringan"}
+     finally:
+         slots.release()
+diff --git a/nexus22/tools/converter/extract.py b/nexus22/tools/converter/extract.py
+index 68a9687b84a0530af1c4298e83346c2197c6ec69..8c48de7c7c90ef447f5d1b7eae81797f0a52387c 100644
+--- a/nexus22/tools/converter/extract.py
++++ b/nexus22/tools/converter/extract.py
+@@ -13,15 +13,43 @@ import subprocess
+ from tempfile import TemporaryDirectory
+ 
+ 
+-def convert_with_docling_cli(path: Path):
+-    path = path.resolve()
+-
+-    executable = Path(sys.executable).parent / (
++def docling_executable():
++    return Path(sys.executable).parent / (
+         "docling.exe" if sys.platform == "win32"
+         else "docling"
+     )
+ 
+-    if not executable.is_file():
++
++def docling_command(path, output_dir, settings):
++    command = [str(docling_executable()), str(path.resolve()), "--to", "md",
++               "--output", str(output_dir), "--device", settings.device,
++               "--num-threads", str(settings.cpu_threads)]
++    # PDF pipelines do not configure Docling's DOCX backend.
++    if path.suffix.lower() == ".pdf":
++        command += ["--pipeline", settings.pipeline]
++        if settings.pipeline == "vlm":
++            command += ["--vlm-model", settings.vlm_model]
++        else:
++            command += ["--ocr" if settings.ocr_enabled else "--no-ocr",
++                        "--tables" if settings.table_structure else "--no-tables"]
++            if settings.ocr_enabled:
++                command += ["--ocr-engine", "rapidocr", "--ocr-mode",
++                            "full_page" if settings.full_page_ocr else "default"]
++            if settings.table_structure:
++                model = "docling_tableformer" + ("_v2" if settings.table_model == "v2" else "")
++                command += ["--table-structure-engine", model,
++                            "--table-structure-option", f"do_cell_matching={str(settings.cell_matching).lower()}"]
++                if settings.table_model == "v1":
++                    command += ["--table-mode", settings.table_mode]
++    if settings.artifacts_path is not None:
++        command += ["--artifacts-path", str(settings.artifacts_path)]
++    return command
++
++
++def convert_with_docling_cli(path: Path, settings=None):
++    settings = settings or ConverterSettings.load()
++    path = path.resolve()
++    if not docling_executable().is_file():
+         raise ConversionError(
+             "Docling CLI tidak ditemukan pada environment Nexus22."
+         )
+@@ -29,13 +57,7 @@ def convert_with_docling_cli(path: Path):
+     with TemporaryDirectory(prefix="docling-output-") as temp:
+         output_dir = Path(temp)
+ 
+-        command = [
+-            str(executable),
+-            str(path),
+-            "--to", "md",
+-            "--table-mode", ConverterSettings.load().table_mode,
+-            "--output", str(output_dir),
+-        ]
++        command = docling_command(path, output_dir, settings)
+ 
+         LOGGER.info("Running Docling CLI: %s", command)
+ 
+@@ -51,9 +73,7 @@ def convert_with_docling_cli(path: Path):
+             LOGGER.info(process.stderr)
+ 
+         if process.returncode != 0:
+-            raise ConversionError(
+-                f"Docling CLI gagal: {process.stderr}"
+-            )
++            raise ConversionError("Docling CLI gagal. Periksa log server dan pastikan versi Docling minimal 2.156.0 serta model tersedia.")
+ 
+         output_file = output_dir / f"{path.stem}.md"
+ 
+@@ -143,6 +163,7 @@ DEFAULTS = {
+     "DOCLING_PIPELINE": "standard",
+     "DOCLING_VLM_MODEL": "granite_docling_v2_500m",
+     "DOCLING_VLM_DETAIL": "auto",
++    "NEXUS22_CONVERTER_TIMEOUT": "1800",
+ }
+ 
+ 
+@@ -208,17 +229,24 @@ class ConverterSettings:
+     pipeline: str = "standard"
+     vlm_model: str = "granite_docling_v2_500m"
+     vlm_detail: str = "auto"
++    timeout: int = 1800
+ 
+     @classmethod
+-    def load(cls, root=None):
++    def load(cls, root=None, values=None):
+         root = Path(root) if root is not None else project_root()
+-        v = read_config(root)
++        v = read_config(root) if values is None else values
+         try:
+             threads = int(v["DOCLING_CPU_THREADS"])
+             if threads < 1:
+                 raise ValueError
+         except ValueError as exc:
+             raise ConversionError("DOCLING_CPU_THREADS harus bilangan bulat positif.") from exc
++        try:
++            timeout = int(v["NEXUS22_CONVERTER_TIMEOUT"])
++            if not 30 <= timeout <= 7200:
++                raise ValueError
++        except ValueError as exc:
++            raise ConversionError("NEXUS22_CONVERTER_TIMEOUT harus 30–7200 detik.") from exc
+         raw_path = v["DOCLING_ARTIFACTS_PATH"].strip()
+         artifacts = None
+         if raw_path:
+@@ -250,6 +278,7 @@ class ConverterSettings:
+                 "DOCLING_VLM_DETAIL",
+                 ("coarse", "fine", "auto"),
+             ),
++            timeout=timeout,
+         )
+ 
+ 
+@@ -478,8 +507,14 @@ def convert(path, engine, settings=None):
+     if suffix == ".docx":
+         check_docx(path)
+     if engine == "docling":
+-        content = convert_with_docling_cli(path)
++        content = convert_with_docling_cli(path, settings)
+         notes = []
++        if suffix == ".docx":
++            notes.append("DOCX menggunakan pembaca dokumen Docling; opsi pipeline PDF, OCR, dan tabel PDF tidak diterapkan.")
++        elif settings.pipeline == "vlm":
++            notes.append("Pipeline VLM memakai preset model; pengaturan OCR dan tabel standard tidak diterapkan.")
++            if settings.vlm_detail != "auto":
++                notes.append("DOCLING_VLM_DETAIL tidak tersedia pada Docling CLI dan tidak diterapkan.")
+     elif suffix == ".pdf":
+         content, notes = extract_pdf(path)
+     elif suffix == ".docx":
+diff --git a/nexus22/tools/converter/process.py b/nexus22/tools/converter/process.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..39859c7f621ae31c1a1d9ad829ffb15569888908
+--- /dev/null
++++ b/nexus22/tools/converter/process.py
+@@ -0,0 +1,29 @@
++"""Run the worker with a deadline that also stops its Docling child process."""
++import os
++import signal
++import subprocess
++
++
++def run_worker(command, *, env, timeout):
++    options = {"start_new_session": True} if os.name != "nt" else {
++        "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP,
++    }
++    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
++                          text=True, encoding="utf-8", errors="replace", env=env, **options) as process:
++        try:
++            stdout, stderr = process.communicate(timeout=timeout)
++        except subprocess.TimeoutExpired:
++            if os.name == "nt":
++                subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
++                               capture_output=True, check=False)
++            else:
++                try:
++                    os.killpg(process.pid, signal.SIGKILL)
++                except ProcessLookupError:
++                    pass
++            process.kill()
++            process.communicate()
++            raise
++        if process.returncode:
++            raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
++        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+diff --git a/nexus22/tools/converter/settings.py b/nexus22/tools/converter/settings.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c0ab00a08ef14b153293716198827dee29986cf5
+--- /dev/null
++++ b/nexus22/tools/converter/settings.py
+@@ -0,0 +1,112 @@
++"""Allowlisted, persistent converter preferences; never edits the server .env."""
++import json
++import os
++import re
++import sqlite3
++from contextlib import contextmanager
++from pathlib import Path
++
++from .extract import ConversionError, ConverterSettings, project_root, read_config
++
++
++# This schema also drives the form. Paths, secrets, debug output and arbitrary CLI
++# arguments deliberately have no representation in this API.
++FIELDS = {
++    "DOCLING_PIPELINE": dict(label="Pipeline PDF", group="Umum", choices=["standard", "vlm"]),
++    "DOCLING_DEVICE": dict(label="Perangkat pemrosesan", group="Umum", choices=["cpu", "auto", "cuda", "mps"]),
++    "DOCLING_CPU_THREADS": dict(label="Thread CPU", group="Umum", type="integer", min=1, max=128),
++    "NEXUS22_CONVERTER_TIMEOUT": dict(label="Batas waktu (detik)", group="Umum", type="integer", min=30, max=7200),
++    "NEXUS22_ALLOW_LIGHT": dict(label="Izinkan mode ringan untuk PDF/DOCX", group="Umum", type="boolean"),
++    "DOCLING_VLM_MODEL": dict(label="Preset model VLM lokal", group="VLM", type="string"),
++    "DOCLING_OCR_ENABLED": dict(label="Aktifkan OCR", group="OCR dan tabel", type="boolean"),
++    "DOCLING_FULL_PAGE_OCR": dict(label="OCR seluruh halaman", group="OCR dan tabel", type="boolean"),
++    "DOCLING_TABLE_STRUCTURE": dict(label="Kenali struktur tabel", group="OCR dan tabel", type="boolean"),
++    "DOCLING_TABLE_MODEL": dict(label="Model tabel", group="OCR dan tabel", choices=["v1", "v2"]),
++    "DOCLING_TABLE_MODE": dict(label="Mode tabel V1", group="OCR dan tabel", choices=["accurate", "fast"]),
++    "DOCLING_CELL_MATCHING": dict(label="Cocokkan sel dengan teks PDF", group="OCR dan tabel", type="boolean"),
++}
++
++
++def validate(values):
++    if not isinstance(values, dict) or set(values) - FIELDS.keys():
++        raise ConversionError("Hanya parameter konverter yang tersedia di formulir yang dapat diubah.")
++    for key, value in values.items():
++        field = FIELDS[key]
++        valid = False
++        if "choices" in field:
++            valid = type(value) is str and value in field["choices"]
++        elif field["type"] == "boolean":
++            valid = type(value) is bool
++        elif field["type"] == "integer":
++            valid = type(value) is int and field["min"] <= value <= field["max"]
++        elif field["type"] == "string":
++            valid = type(value) is str and bool(re.fullmatch(r"[a-z][a-z0-9_]{0,99}", value))
++        if not valid:
++            raise ConversionError(f"Nilai {key} tidak valid.")
++    return values
++
++
++def baseline(root):
++    raw = read_config(root)
++    values = {}
++    for key, field in FIELDS.items():
++        value = raw[key].strip()
++        try:
++            if field.get("type") == "boolean":
++                if value.lower() not in {"true", "false", "1", "0", "yes", "no", "on", "off"}:
++                    raise ValueError
++                value = value.lower() in {"true", "1", "yes", "on"}
++            elif field.get("type") == "integer":
++                value = int(value)
++        except ValueError as exc:
++            raise ConversionError(f"Nilai {key} pada konfigurasi server tidak valid.") from exc
++        values[key] = value
++    return validate(values)
++
++
++def environment(values):
++    return {key: str(value).lower() if type(value) is bool else str(value)
++            for key, value in values.items()}
++
++
++class SettingsStore:
++    def __init__(self, root=None):
++        self.root = Path(root) if root is not None else project_root()
++        directory = Path(os.getenv("NEXUS22_CONVERTER_DATA_DIR", str(self.root / "data/converter")))
++        self.database = directory / "settings.sqlite3"
++
++    @contextmanager
++    def connect(self):
++        self.database.parent.mkdir(parents=True, exist_ok=True)
++        db = sqlite3.connect(self.database, timeout=10)
++        try:
++            with db:
++                db.execute("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
++                yield db
++        finally:
++            db.close()
++
++    def get(self):
++        with self.connect() as db:
++            overrides = {key: json.loads(value) for key, value in db.execute("SELECT key, value FROM preferences") if key in FIELDS}
++        defaults = baseline(self.root)
++        return {"settings": validate({**defaults, **overrides}), "defaults": defaults,
++                "overrides": sorted(overrides), "fields": FIELDS}
++
++    def save(self, values):
++        validate(values)
++        with self.connect() as db:
++            db.executemany("INSERT INTO preferences VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
++                           [(key, json.dumps(value)) for key, value in values.items()])
++        return self.get()
++
++    def reset(self):
++        with self.connect() as db:
++            db.execute("DELETE FROM preferences")
++        return self.get()
++
++    def snapshot(self):
++        # One request gets one immutable configuration, including its timeout.
++        raw = read_config(self.root)
++        raw.update(environment(self.get()["settings"]))
++        return ConverterSettings.load(self.root, values=raw), raw
+diff --git a/nexus22/tools/converter/web/editor.html b/nexus22/tools/converter/web/editor.html
+index aa6d244f2e6cbf9082b1a98d1a1442ef35276400..c68288a998c18eaf7d2f57d9b381bd294f223a06 100644
+--- a/nexus22/tools/converter/web/editor.html
++++ b/nexus22/tools/converter/web/editor.html
+@@ -21,7 +21,7 @@
+     <label
+       >Mesin konversi<select name="engine" id="engine">
+         <option value="auto">Otomatis</option>
+-        <option value="light">Mode ringan</option>
++        <option value="light" id="light">Mode ringan</option>
+         <option value="docling" id="docling" disabled>Docling</option>
+       </select></label
+     >
+@@ -30,6 +30,22 @@
+       <button id="convert">Konversi ke Markdown</button>
+     </div>
+   </form>
++  <details class="panel converter-settings" id="settings-panel">
++    <summary>Pengaturan konversi <span class="hint" id="settings-summary">Memuat…</span></summary>
++    <p class="hint">Berlaku untuk semua pengguna dan konversi berikutnya, tanpa restart. Konversi yang sedang berjalan tetap memakai pengaturan awal.</p>
++    <form id="settings-form">
++      <div id="settings-fields"></div>
++      <p class="hint" id="pipeline-hint"></p>
++      <p class="hint">Preset VLM harus tersedia di Docling yang terpasang. Model baru dapat memerlukan unduhan. CUDA/MPS memerlukan perangkat dan dukungan yang sesuai.</p>
++      <p class="hint">DOCX memakai pembaca dokumen Docling; TXT dibaca langsung. Opsi pipeline, OCR, dan tabel berlaku untuk PDF. Tingkat detail VLM belum tersedia melalui CLI.</p>
++      <div class="actions">
++        <button id="save-settings" disabled>Simpan pengaturan</button>
++        <button id="cancel-settings" type="button" class="secondary" disabled>Batal perubahan</button>
++        <button id="reset-settings" type="button" class="secondary" disabled>Kembali ke konfigurasi server</button>
++      </div>
++    </form>
++    <p role="status" id="settings-status" class="status"></p>
++  </details>
+   <p role="status" id="status" class="status"></p>
+   <section class="panel" id="result" hidden>
+     <h2>Hasil konversi</h2>
+diff --git a/nexus22/tools/converter/web/editor.js b/nexus22/tools/converter/web/editor.js
+index e10181b4d1cd7e560f0ec622b71bdd294f70bd45..a4e731837af0fed4fe735ca104c31f4806510d32 100644
+--- a/nexus22/tools/converter/web/editor.js
++++ b/nexus22/tools/converter/web/editor.js
+@@ -1,25 +1,161 @@
+ import { downloadLink, readResponse, showStatus } from "/static/shared.js";
+ const $ = (id) => document.getElementById(id);
+-let name = "",
+-  docling = false,
+-  revision = 0;
++let name = "", docling = false, revision = 0, config = null;
++let converting = false, saving = false, dirty = false;
++const controls = new Map();
++
+ function updateEngine() {
+   const txt = $("file").value.toLowerCase().endsWith(".txt");
++  const light = txt || config?.settings.NEXUS22_ALLOW_LIGHT;
+   $("docling").disabled = !docling || txt;
+-  if ($("docling").disabled && $("engine").value === "docling")
+-    $("engine").value = "auto";
+-  $("info").textContent = txt
+-    ? "TXT menggunakan mode ringan."
+-    : docling
+-      ? "Mode otomatis menggunakan Docling untuk PDF dan DOCX. Konversi pertama dapat memerlukan waktu untuk menyiapkan model."
+-      : "Mode ringan tersedia untuk PDF berisi teks dan DOCX. Pasang ekstra Docling untuk analisis tata letak dan OCR.";
++  $("light").disabled = !light;
++  if (($("docling").disabled && $("engine").value === "docling") ||
++      (!light && $("engine").value === "light")) $("engine").value = "auto";
++  $("info").textContent = txt ? "TXT menggunakan mode ringan."
++    : docling ? "Mode otomatis menggunakan Docling CLI untuk PDF dan DOCX. Konversi pertama dapat memerlukan waktu untuk menyiapkan model."
++    : light ? "Docling CLI belum terpasang. Mode otomatis menggunakan mode ringan yang diizinkan pada pengaturan."
++    : "Docling CLI belum terpasang. Pasang ekstra Docling pada server untuk mengonversi PDF/DOCX.";
++  $("convert").disabled = !config || converting || saving || dirty;
++  $("save-settings").disabled = !config || saving || !dirty;
++  $("cancel-settings").disabled = !config || saving || !dirty;
++  $("reset-settings").disabled = !config || saving;
+ }
+-try {
+-  docling = (await readResponse(await fetch("config"))).docling;
+-} catch {
+-  /* The server still resolves auto. */
++
++function selectedValues() {
++  const values = {};
++  for (const [key, input] of controls) {
++    const type = config.fields[key].type;
++    values[key] = type === "boolean" ? input.checked
++      : type === "integer" ? Number(input.value) : input.value;
++  }
++  return values;
++}
++
++function updateFields() {
++  const values = selectedValues();
++  const standard = values.DOCLING_PIPELINE === "standard";
++  for (const [key, input] of controls) {
++    let disabled = saving;
++    if (config.fields[key].group === "VLM") disabled ||= standard;
++    if (config.fields[key].group === "OCR dan tabel") disabled ||= !standard;
++    if (key === "DOCLING_FULL_PAGE_OCR") disabled ||= !values.DOCLING_OCR_ENABLED;
++    if (["DOCLING_TABLE_MODEL", "DOCLING_TABLE_MODE", "DOCLING_CELL_MATCHING"].includes(key))
++      disabled ||= !values.DOCLING_TABLE_STRUCTURE;
++    if (key === "DOCLING_TABLE_MODE") disabled ||= values.DOCLING_TABLE_MODEL !== "v1";
++    input.disabled = disabled;
++  }
++  $("pipeline-hint").textContent = standard
++    ? "Standard: OCR dan pengenalan tabel dapat diatur terpisah. Mode accurate/fast hanya berlaku untuk model tabel V1."
++    : "VLM: model membaca halaman secara visual. Pengaturan OCR dan tabel standard tetap tersimpan, tetapi tidak digunakan.";
+ }
++
++function renderSettings(data) {
++  config = data;
++  docling = data.docling;
++  controls.clear();
++  $("settings-fields").replaceChildren();
++  const groups = new Map();
++  for (const [key, field] of Object.entries(data.fields)) {
++    if (!groups.has(field.group)) {
++      const section = document.createElement("fieldset");
++      const legend = document.createElement("legend");
++      legend.textContent = field.group;
++      section.append(legend);
++      $("settings-fields").append(section);
++      groups.set(field.group, section);
++    }
++    const label = document.createElement("label");
++    const title = document.createElement("span");
++    title.textContent = field.label;
++    label.append(title);
++    const input = document.createElement(field.choices ? "select" : "input");
++    input.id = `setting-${key}`;
++    input.name = key;
++    if (field.choices) {
++      for (const choice of field.choices) input.add(new Option(choice, choice));
++    } else if (field.type === "boolean") {
++      input.type = "checkbox";
++      label.className = "check-setting";
++    } else if (field.type === "integer") {
++      input.type = "number";
++      input.min = field.min;
++      input.max = field.max;
++      input.step = 1;
++      input.required = true;
++    } else {
++      input.type = "text";
++      input.maxLength = 100;
++      input.pattern = "[a-z][a-z0-9_]{0,99}";
++      input.required = true;
++      input.spellcheck = false;
++    }
++    if (field.type === "boolean") input.checked = data.settings[key];
++    else input.value = data.settings[key];
++    label.append(input);
++    const source = document.createElement("small");
++    source.className = "hint setting-source";
++    source.textContent = data.overrides.includes(key) ? "Tersimpan di web" : "Konfigurasi server";
++    label.append(source);
++    groups.get(field.group).append(label);
++    controls.set(key, input);
++  }
++  dirty = false;
++  $("settings-summary").textContent = `${data.settings.DOCLING_PIPELINE} · ${data.settings.DOCLING_DEVICE} · ${data.settings.NEXUS22_CONVERTER_TIMEOUT} detik`;
++  updateFields();
++  updateEngine();
++}
++
++async function persistSettings(endpoint, values) {
++  saving = true;
++  updateFields();
++  updateEngine();
++  showStatus($("settings-status"), "Menyimpan pengaturan…");
++  try {
++    const data = await readResponse(await fetch(endpoint, {
++      method: "POST",
++      headers: { "Content-Type": "application/json", "X-Nexus22-Settings": "1" },
++      body: JSON.stringify(values),
++    }));
++    renderSettings(data);
++    showStatus($("settings-status"), "Pengaturan tersimpan. Berlaku mulai konversi berikutnya.");
++  } catch (error) {
++    showStatus($("settings-status"), error.message, true);
++  } finally {
++    saving = false;
++    updateFields();
++    updateEngine();
++  }
++}
++
++$("settings-form").oninput = () => {
++  const values = selectedValues();
++  dirty = Object.keys(values).some((key) => values[key] !== config.settings[key]);
++  showStatus($("settings-status"), dirty ? "Perubahan belum disimpan. Simpan atau batalkan sebelum mengonversi." : "");
++  updateFields();
++  updateEngine();
++};
++$("settings-form").onsubmit = (event) => {
++  event.preventDefault();
++  const changes = Object.fromEntries(Object.entries(selectedValues()).filter(([key, value]) => value !== config.settings[key]));
++  persistSettings("settings", changes);
++};
++$("cancel-settings").onclick = () => {
++  renderSettings(config);
++  showStatus($("settings-status"), "Perubahan dibatalkan.");
++};
++$("reset-settings").onclick = () => {
++  if (window.confirm("Hapus seluruh pengaturan web konverter dan kembali ke konfigurasi server untuk semua pengguna?"))
++    persistSettings("settings/reset", {});
++};
++
+ updateEngine();
++try {
++  renderSettings(await readResponse(await fetch("config")));
++} catch (error) {
++  $("settings-panel").open = true;
++  $("settings-summary").textContent = "Gagal dimuat";
++  showStatus($("settings-status"), `${error.message} Muat ulang halaman untuk mencoba lagi.`, true);
++}
+ $("form").onchange = () => {
+   revision++;
+   $("result").hidden = true;
+@@ -28,31 +164,28 @@ $("form").onchange = () => {
+ };
+ $("form").onsubmit = async (event) => {
+   event.preventDefault();
++  if (!config || dirty || saving || converting) return;
+   const version = revision;
+   if ($("file").files[0].size > 20 * 1024 ** 2)
+     return showStatus($("status"), "Ukuran maksimum 20 MB.", true);
+   $("result").hidden = true;
+-  $("convert").disabled = true;
++  converting = true;
++  updateEngine();
+   showStatus($("status"), "Dokumen sedang diproses…");
+   try {
+-    const data = await readResponse(
+-      await fetch("convert", { method: "POST", body: new FormData($("form")) }),
+-    );
++    const data = await readResponse(await fetch("convert", { method: "POST", body: new FormData($("form")) }));
+     if (revision !== version) return;
+     name = data.filename;
+     $("content").value = data.markdown;
+     downloadLink($("download"), data.markdown, name);
+     $("result").hidden = false;
+-    showStatus(
+-      $("status"),
+-      ["Selesai menggunakan " + data.engine + ".", ...data.notes].join("\n"),
+-    );
++    showStatus($("status"), ["Selesai menggunakan " + data.engine + ".", ...data.notes].join("\n"));
+     $("result").scrollIntoView();
+   } catch (err) {
+     if (revision === version) showStatus($("status"), err.message, true);
+   } finally {
+-    $("convert").disabled = false;
++    converting = false;
++    updateEngine();
+   }
+ };
+-$("content").oninput = () =>
+-  downloadLink($("download"), $("content").value, name);
++$("content").oninput = () => downloadLink($("download"), $("content").value, name);
+diff --git a/tests/test_converter_settings.py b/tests/test_converter_settings.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d24c15a414fcd593663a0fc549b5017c5e2924b
+--- /dev/null
++++ b/tests/test_converter_settings.py
+@@ -0,0 +1,178 @@
++import json
++import os
++import subprocess
++import sys
++import tempfile
++import unittest
++from dataclasses import replace
++from pathlib import Path
++from unittest.mock import patch
++
++from fastapi.testclient import TestClient
++from nexus22.app import app
++from nexus22.tools.converter.extract import (
++    ConversionError, ConverterSettings, DEFAULTS, docling_command, convert_with_docling_cli,
++)
++from nexus22.tools.converter.process import run_worker
++from nexus22.tools.converter.settings import SettingsStore
++
++BASE = "/alat/markdown/"
++HEADERS = {"X-Nexus22-Settings": "1", "Origin": "http://localhost"}
++
++
++class ConverterSettingsTests(unittest.TestCase):
++    def setUp(self):
++        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
++        self.enterContext(patch.dict(os.environ, {**DEFAULTS,
++            "NEXUS22_CONVERTER_DATA_DIR": str(self.root / "data"),
++            "GEMINI_API_KEY": "private-test-key",
++            "DOCLING_ARTIFACTS_PATH": str(self.root / "private-models"),
++        }))
++        self.store = SettingsStore(self.root)
++        self.client = self.enterContext(TestClient(app, base_url="http://localhost"))
++
++    def save(self, values):
++        return self.client.post(BASE + "settings", json=values, headers=HEADERS)
++
++    def test_persistence_environment_precedence_and_reset(self):
++        self.assertEqual(self.store.get()["settings"]["DOCLING_CPU_THREADS"], 4)
++        self.assertEqual(self.save({"DOCLING_CPU_THREADS": 9}).status_code, 200)
++        with patch.dict(os.environ, {"DOCLING_CPU_THREADS": "2"}):
++            other = SettingsStore(self.root)
++            self.assertEqual(other.get()["settings"]["DOCLING_CPU_THREADS"], 9)
++            self.assertEqual(other.get()["defaults"]["DOCLING_CPU_THREADS"], 2)
++            reset = self.client.post(BASE + "settings/reset", json={}, headers=HEADERS)
++            self.assertEqual(reset.json()["settings"]["DOCLING_CPU_THREADS"], 2)
++            self.assertEqual(reset.json()["overrides"], [])
++
++    def test_env_file_fallback_and_no_env_write(self):
++        env_file = self.root / ".env"
++        content = "DOCLING_CPU_THREADS=7\nGEMINI_API_KEY=keep-this\n"
++        env_file.write_text(content)
++        with patch.dict(os.environ):
++            del os.environ["DOCLING_CPU_THREADS"]
++            self.assertEqual(self.store.get()["settings"]["DOCLING_CPU_THREADS"], 7)
++            self.store.save({"DOCLING_CPU_THREADS": 6})
++            self.store.reset()
++        self.assertEqual(env_file.read_text(), content)
++
++    def test_only_allowlisted_fields_returned(self):
++        result = self.client.get(BASE + "config")
++        self.assertEqual(result.status_code, 200)
++        for secret in ("private-test-key", "private-models", "GEMINI_API_KEY", "DOCLING_ARTIFACTS_PATH", "NEXUS22_CONVERTER_DEBUG_ERRORS"):
++            self.assertNotIn(secret, result.text)
++
++    def test_invalid_or_sensitive_values_rejected_atomically(self):
++        for values in ({"GEMINI_API_KEY": "no"}, {"DOCLING_ARTIFACTS_PATH": "/tmp"},
++                       {"DOCLING_CPU_THREADS": 0}, {"DOCLING_CPU_THREADS": True},
++                       {"DOCLING_CPU_THREADS": "4"}, {"DOCLING_CPU_THREADS": 129},
++                       {"DOCLING_OCR_ENABLED": "false"}, {"DOCLING_PIPELINE": "bad"},
++                       {"NEXUS22_CONVERTER_TIMEOUT": 29}, {"NEXUS22_CONVERTER_TIMEOUT": 7201},
++                       {"DOCLING_VLM_MODEL": "--bad"}, {"DOCLING_VLM_MODEL": "https://example.org/model"}):
++            with self.subTest(values=values):
++                result = self.save({"DOCLING_TABLE_MODE": "fast", **values})
++                self.assertEqual(result.status_code, 422)
++                self.assertEqual(self.store.get()["overrides"], [])
++
++    def test_request_boundaries(self):
++        for endpoint in ("settings", "settings/reset"):
++            self.assertEqual(self.client.post(BASE + endpoint, json={}).status_code, 403)
++            self.assertEqual(self.client.post(BASE + endpoint, json={}, headers={**HEADERS, "Origin": "https://other.example"}).status_code, 403)
++            self.assertEqual(self.client.post(BASE + endpoint, json={}, headers={**HEADERS, "Origin": "null"}).status_code, 403)
++            self.assertEqual(self.client.post(BASE + endpoint, content="x" * 8193, headers={**HEADERS, "Content-Type": "application/json"}).status_code, 413)
++            self.assertEqual(self.client.post(BASE + endpoint, content="{", headers={**HEADERS, "Content-Type": "application/json"}).status_code, 422)
++            self.assertEqual(self.client.post(BASE + endpoint, json=[], headers=HEADERS).status_code, 422)
++        self.assertEqual(self.client.post(BASE + "settings/reset", json={"unexpected": 1}, headers=HEADERS).status_code, 422)
++
++    def test_partial_updates_preserve_other_fields(self):
++        self.save({"DOCLING_CPU_THREADS": 9})
++        self.save({"DOCLING_TABLE_MODE": "fast"})
++        values = self.store.get()["settings"]
++        self.assertEqual((values["DOCLING_CPU_THREADS"], values["DOCLING_TABLE_MODE"]), (9, "fast"))
++
++    def test_worker_receives_snapshot_without_mutating_environment(self):
++        self.save({"DOCLING_CPU_THREADS": 9, "NEXUS22_CONVERTER_TIMEOUT": 60})
++        snapshots = []
++        def run(command, *, env, timeout):
++            snapshots.append((dict(env), timeout))
++            # A concurrent save must not change this already-started worker.
++            self.store.save({"DOCLING_CPU_THREADS": 2})
++            Path(command[-1]).write_text(json.dumps({"markdown": "ok\n", "notes": []}))
++            return subprocess.CompletedProcess(command, 0, "", "")
++        with patch("nexus22.tools.converter.run_worker", side_effect=run):
++            result = self.client.post(BASE + "convert", files={"file": ("input.txt", b"ok")})
++        self.assertEqual(result.status_code, 200)
++        self.assertEqual(snapshots[0][0]["DOCLING_CPU_THREADS"], "9")
++        self.assertEqual(snapshots[0][1], 60)
++        self.assertEqual(os.environ["DOCLING_CPU_THREADS"], "4")
++        self.assertEqual(self.store.get()["settings"]["DOCLING_CPU_THREADS"], 2)
++
++    def test_real_text_worker_and_missing_docling(self):
++        result = self.client.post(BASE + "convert", files={"file": ("input.txt", b"hello")})
++        self.assertEqual(result.status_code, 200)
++        self.assertEqual(result.json()["markdown"], "hello\n")
++        with patch("nexus22.tools.converter.has_docling", return_value=False):
++            result = self.client.post(BASE + "convert", files={"file": ("input.pdf", b"pdf")})
++        self.assertEqual(result.status_code, 422)
++        self.assertIn("CLI", result.json()["detail"])
++
++    def test_timeout_uses_setting_and_releases_slot(self):
++        self.save({"NEXUS22_CONVERTER_TIMEOUT": 45})
++        with patch("nexus22.tools.converter.run_worker", side_effect=subprocess.TimeoutExpired("worker", 45)):
++            for _ in range(3):
++                result = self.client.post(BASE + "convert", files={"file": ("input.txt", b"hi")})
++                self.assertEqual(result.status_code, 504)
++                self.assertIn("45 detik", result.json()["detail"])
++
++    def test_standard_cli_flags_and_v2(self):
++        settings = ConverterSettings.load(self.root)
++        args = docling_command(self.root / "input.pdf", self.root, settings)
++        self.assertIn("--ocr", args)
++        self.assertIn("rapidocr", args)
++        self.assertIn("docling_tableformer", args)
++        self.assertIn("do_cell_matching=false", args)
++        self.assertIn("--artifacts-path", args)
++        v2 = docling_command(self.root / "input.pdf", self.root,
++                             replace(settings, table_model="v2", cell_matching=True, full_page_ocr=True))
++        self.assertIn("docling_tableformer_v2", v2)
++        self.assertIn("full_page", v2)
++        self.assertIn("do_cell_matching=true", v2)
++        self.assertNotIn("--table-mode", v2)
++        off = docling_command(self.root / "input.pdf", self.root,
++                              replace(settings, ocr_enabled=False, table_structure=False))
++        self.assertIn("--no-ocr", off)
++        self.assertIn("--no-tables", off)
++        self.assertNotIn("--ocr-mode", off)
++        self.assertNotIn("--table-structure-option", off)
++
++    def test_vlm_and_docx_use_only_applicable_options(self):
++        settings = replace(ConverterSettings.load(self.root), pipeline="vlm")
++        args = docling_command(self.root / "input.pdf", self.root, settings)
++        self.assertIn("--vlm-model", args)
++        self.assertNotIn("--table-mode", args)
++        self.assertNotIn("--ocr", args)
++        args = docling_command(self.root / "input.docx", self.root, settings)
++        self.assertNotIn("--pipeline", args)
++        self.assertNotIn("--vlm-model", args)
++
++    def test_cli_errors_do_not_expose_stderr(self):
++        with patch("nexus22.tools.converter.extract.docling_executable", return_value=Path(sys.executable)), \
++             patch("nexus22.tools.converter.extract.subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "private-path-and-token")):
++            with self.assertRaises(ConversionError) as error:
++                convert_with_docling_cli(self.root / "input.pdf", ConverterSettings.load(self.root))
++            self.assertNotIn("private-path-and-token", str(error.exception))
++
++    @unittest.skipIf(os.name == "nt", "POSIX process-group assertion")
++    def test_timeout_stops_child_process(self):
++        marker = self.root / "child-completed"
++        script = "import time; from pathlib import Path; time.sleep(1); Path(" + repr(str(marker)) + ").write_text('orphan')"
++        command = [sys.executable, "-c", "import subprocess,sys; subprocess.run([sys.executable, '-c', " + repr(script) + "])"]
++        with self.assertRaises(subprocess.TimeoutExpired):
++            run_worker(command, env=dict(os.environ), timeout=0.2)
++        import time
++        time.sleep(1.1)
++        self.assertFalse(marker.exists())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_workflows.py b/tests/test_workflows.py
+index 04406fb3fe2983d3e42c2f124394f50255635078..cbfa051686dc138ed5fb44f5054e5898a0babb24 100644
+--- a/tests/test_workflows.py
++++ b/tests/test_workflows.py
+@@ -14,7 +14,8 @@ from nexus22.app import app
+ class Workflows(unittest.TestCase):
+     def setUp(self):
+         directory = self.enterContext(tempfile.TemporaryDirectory())
+-        self.enterContext(patch.dict(os.environ, {"CB_DATA_DIR": directory}))
++        self.enterContext(patch.dict(os.environ, {"CB_DATA_DIR": directory,
++            "NEXUS22_CONVERTER_DATA_DIR": directory + "/converter", "NEXUS22_ALLOW_LIGHT": "true"}))
+         self.client = self.enterContext(TestClient(app, base_url="http://localhost"))
+ 
+     def test_bulletin_round_trip(self):
+diff --git a/uv.lock b/uv.lock
+index b51a0dc239228637dd248142c3396bc70008428d..821689370cfab121d1d1aa7a947dd8464ab909c8 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -4,16 +4,22 @@ requires-python = ">=3.11"
+ resolution-markers = [
+     "python_full_version >= '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'darwin'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
+-    "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version < '3.11.5' and sys_platform == 'darwin'",
++    "python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ 
+ [[package]]
+@@ -75,6 +81,80 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl", hash = "sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309", size = 67548, upload-time = "2026-03-19T14:22:23.645Z" },
+ ]
+ 
++[[package]]
++name = "av"
++version = "18.1.1"
++source = { registry = "https://pypi.org/simple" }
++resolution-markers = [
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'darwin'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version < '3.11.5' and sys_platform == 'win32'",
++    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
++    "python_full_version < '3.11.5' and sys_platform == 'darwin'",
++    "python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++]
++sdist = { url = "https://files.pythonhosted.org/packages/d8/d0/879cbd987c085e3c0d45e1bb2e30445f8f5d9265603e3580c71c28687002/av-18.1.1.tar.gz", hash = "sha256:2e364c39521e10a1599c3cffad3f1039999fe727f56bd8545746beb311a060a2", size = 4641914, upload-time = "2026-11-21T05:07:51.534Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/64/4e/796c8bc3d4be4e688dfcdda6381beb1989b85f8a9bcb5c3015c25ec7faea/av-18.1.1-cp311-abi3-macosx_11_0_x86_64.whl", hash = "sha256:976135ca19c2f4dbd7bb9a1021d778e96f31a4d6ca8bb8ac71b159cd3f2c56f7", size = 23105582, upload-time = "2026-11-21T05:06:50.479Z" },
++    { url = "https://files.pythonhosted.org/packages/8a/05/533b7f47d564d2936784bcf7baf693213ec6be8820a43c4a37060bd92639/av-18.1.1-cp311-abi3-macosx_14_0_arm64.whl", hash = "sha256:bf001d2390ac0f7d58b252109e130b2042da0bdcd887c0e41425b96dd9859f32", size = 19838966, upload-time = "2026-11-21T05:06:53.668Z" },
++    { url = "https://files.pythonhosted.org/packages/fd/1b/3dcc1588170bde80bb976b03daf40b2fb90e551de01818d0f8b19984ca1b/av-18.1.1-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:86564224ad0029241181db8721093b8858d914ac0218cbe61c5575a172c4d80b", size = 34961431, upload-time = "2026-11-21T05:06:56.771Z" },
++    { url = "https://files.pythonhosted.org/packages/3c/9f/a189b28e331bbe2e97a6151258ef7dfeecf1e41ef409f336303dbed01c5c/av-18.1.1-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:99c8f12ad952f86376b80e3d3dbb792d76036018d3e25233c34d5f225faf55e1", size = 36598715, upload-time = "2026-11-21T05:07:00.163Z" },
++    { url = "https://files.pythonhosted.org/packages/97/4d/29c0ef7c14f13d05e28cc44819932a0ad47ec8a3434d80e56d32a461320c/av-18.1.1-cp311-abi3-manylinux_2_31_armv7l.whl", hash = "sha256:22c93e65736010adcf0c0b59465702ee49b424dbfa0b6516773d2437f1774f5d", size = 36489063, upload-time = "2026-11-21T05:07:03.914Z" },
++    { url = "https://files.pythonhosted.org/packages/c1/fb/4ab0f053ad7cdb7e0e95cf09d1bbf543468bf1f7a903a7e972db3765a3f7/av-18.1.1-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:113566c5e6e4b704816f2a435d43b5949ec8b73879c300c1c275a7877e7e5941", size = 36036006, upload-time = "2026-11-21T05:07:07.947Z" },
++    { url = "https://files.pythonhosted.org/packages/78/70/d36674dbdb4c67ff72cfc212aeec993cac723e0dbee9a4478ea61eab134b/av-18.1.1-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:e3bddd6bb9873e87e9e9217e2ebc454700a67b0728368901620fc7ae86d601d7", size = 37644047, upload-time = "2026-11-21T05:07:11.369Z" },
++    { url = "https://files.pythonhosted.org/packages/a7/7a/0fbac30a189599d32a9cb8439b38b95521c091e041c3736d2a0c947c7f10/av-18.1.1-cp311-abi3-win_amd64.whl", hash = "sha256:2f93f859e0705abe2958889ef08699db44a3ff11964e1bbe2a6beb95a680e248", size = 28970805, upload-time = "2026-11-21T05:07:14.574Z" },
++    { url = "https://files.pythonhosted.org/packages/d4/6b/2f1bf1a1cbec92a855b981aa5faff8aae62a3a0416780d476a29f91742e1/av-18.1.1-cp311-abi3-win_arm64.whl", hash = "sha256:93eeef6535bdb7d25c4ebf5b603693cb4f47c653d281d48e4306e8bca507cd7b", size = 21624756, upload-time = "2026-11-21T05:07:17.813Z" },
++    { url = "https://files.pythonhosted.org/packages/12/a9/b7fb6578be267fc2bb568f44dc4654405f2a5d1e65578af3bf04c4f45e04/av-18.1.1-cp314-cp314t-macosx_11_0_x86_64.whl", hash = "sha256:3c6525453c7b574480c3542d578da76408efe94231e06d78dba120672d94be3f", size = 23423626, upload-time = "2026-11-21T05:07:20.711Z" },
++    { url = "https://files.pythonhosted.org/packages/a9/3d/72ec666aca127e6c712b81c87baf0380cb5a407bebe10f638374ce131ea9/av-18.1.1-cp314-cp314t-macosx_14_0_arm64.whl", hash = "sha256:8a9f58af80c04cac387dc9ae420807f1d053fb6b40e248334c8e45bcf7d2fdcd", size = 20120771, upload-time = "2026-11-21T05:07:23.544Z" },
++    { url = "https://files.pythonhosted.org/packages/f3/42/392def68cadcb1912efd6f2138e9847d8069e1c572bb9a6a8b821d1daa43/av-18.1.1-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:8a04b37ecb742a7a76cc188ad4db2f8534ca03c61ad9e3c6d84ce122be5c1496", size = 38796840, upload-time = "2026-11-21T05:07:27.793Z" },
++    { url = "https://files.pythonhosted.org/packages/fc/32/3046f5c34fd1ee74dea6b1d1dcf1c2b9136fb671ba9616cf015abc8545c2/av-18.1.1-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:a01e0867ea2663701cfc5d2d335745ab2089d10a3ef4bba5cbe12e27bd09cf4c", size = 40189116, upload-time = "2026-11-21T05:07:31.856Z" },
++    { url = "https://files.pythonhosted.org/packages/ae/1f/13252b295ee2b43f053bec1712cc93bb51ccd2201ae7b3ffdda29387551c/av-18.1.1-cp314-cp314t-manylinux_2_31_armv7l.whl", hash = "sha256:b0363a64359410d9ad359c2793b77f605837998b738ca531a6708efe31840395", size = 38307622, upload-time = "2026-11-21T05:07:35.71Z" },
++    { url = "https://files.pythonhosted.org/packages/97/31/f6cbb9b083ca39231d92950a5480780f64a9d8f692ec4a86ac86e7001fcd/av-18.1.1-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:41159fc3729e298c561a9832b6bf06415d6779d56b24705fc807955ecc5857d5", size = 39643812, upload-time = "2026-11-21T05:07:39.709Z" },
++    { url = "https://files.pythonhosted.org/packages/a0/a2/c90849af6ade4990da45e4ec414dc7c6c37491b588de014db9c2f7e416bd/av-18.1.1-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:16d0a9c9d75579bed9156319cd60dd447c4c56819bb6c1e0aa13ca232e317064", size = 41180379, upload-time = "2026-11-21T05:07:43.119Z" },
++    { url = "https://files.pythonhosted.org/packages/6f/5c/8d7eec9a49f7517eb7807dc3e23af19156e08a0e7260c4314591adfc26c2/av-18.1.1-cp314-cp314t-win_amd64.whl", hash = "sha256:e0b7d988e5013866426fb6ab5b06c7797f80d6e2c04ff72aaf71121e93d5a670", size = 29917616, upload-time = "2026-11-21T05:07:46.366Z" },
++    { url = "https://files.pythonhosted.org/packages/34/54/2f9316e24e2635e5dd6d0ae339cfad1d510dcac07cfe073e27e9b8d2c094/av-18.1.1-cp314-cp314t-win_arm64.whl", hash = "sha256:c3a3bb19b3d570fada856e58a67628436e0530d65f8668a45c8c22dfed699b7a", size = 22952361, upload-time = "2026-11-21T05:07:49.472Z" },
++]
++
++[[package]]
++name = "av"
++version = "19.0.2"
++source = { registry = "https://pypi.org/simple" }
++resolution-markers = [
++    "python_full_version >= '3.14' and sys_platform == 'win32'",
++    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++]
++sdist = { url = "https://files.pythonhosted.org/packages/23/01/76b6bf563fe907597cf58f10d10168e93fe588b6db9f2658db87e87efa7e/av-19.0.2.tar.gz", hash = "sha256:bebbc52598886480f4d861c575dc2b020785d6c04e1308680ddcc545e1b94c66", size = 4277157, upload-time = "2026-10-21T03:45:30.799Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/4a/2f/f51f37820741134516e841053d5ecebf6350fbd451adcbff9ead96aa1244/av-19.0.2-cp312-abi3-macosx_11_0_x86_64.whl", hash = "sha256:f5f7bcf987567cd3f9b01f1c375c59bf59d8a5b98c9c5c154aeda7a11e0c5dce", size = 22627374, upload-time = "2026-10-21T03:44:28.296Z" },
++    { url = "https://files.pythonhosted.org/packages/7c/42/067d0bcd2c07103f18cc23b510a8289dd80330e984c49d51ce0bafcee017/av-19.0.2-cp312-abi3-macosx_14_0_arm64.whl", hash = "sha256:b0dff6dfcc6ff9944fbbff15bc4ee2d90a2c1695d493bdea96e86f48823e9feb", size = 18556422, upload-time = "2026-10-21T03:44:31.267Z" },
++    { url = "https://files.pythonhosted.org/packages/de/0c/448f89f76cf5e4da35dd6294a1e8155b75daa8839f2f2fa353775855d152/av-19.0.2-cp312-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:04c8e412642c652cb2b1997a9cb2114546ee7d894600c631f4be8ceb26a0d0d2", size = 32683287, upload-time = "2026-10-21T03:44:34.588Z" },
++    { url = "https://files.pythonhosted.org/packages/e1/7f/9f1237feb894afa472ef834aa1fbfe4d6398f28dc7e86a1b418650204c36/av-19.0.2-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:9c1da7aad0fa6c13b4a5c1e7985be0d13f8526a96284573acaf3d55ead6d3fe8", size = 34990159, upload-time = "2026-10-21T03:44:37.637Z" },
++    { url = "https://files.pythonhosted.org/packages/f1/b5/1bde0e54e525d88ad8f5becae657f8142543fd3be9d10b72141f041ca868/av-19.0.2-cp312-abi3-manylinux_2_31_armv7l.whl", hash = "sha256:9d4f9f78c0ce1f20deb72626fdb3c723757f61a8cd6fbb7dd44d9401884a91fd", size = 44422922, upload-time = "2026-10-21T03:44:41.847Z" },
++    { url = "https://files.pythonhosted.org/packages/08/21/65997929fa4dd7c20f64e742aa87205a8d65485718a2ab51633756078e83/av-19.0.2-cp312-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:dfe7af5aa8243afd5d4778f85ad1a7c948e37fad272869da1f8f93f8d57fa7ad", size = 33754699, upload-time = "2026-10-21T03:44:45.772Z" },
++    { url = "https://files.pythonhosted.org/packages/30/44/4de8c0ff5a5e25ceb0841efc0a4a7530a22d61800bc0cc19a1d03aa04358/av-19.0.2-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:44d3faae747cf04a33f39db8ae983ff3d93adc864ee663bc186b25b686803c3e", size = 36014845, upload-time = "2026-10-21T03:44:49.64Z" },
++    { url = "https://files.pythonhosted.org/packages/32/5a/743a83666ded197df8b9957e2800bef9a39d52b23be2ca211bbd14b5fb22/av-19.0.2-cp312-abi3-win_amd64.whl", hash = "sha256:3ce5a1d7b916d13c16ac58f1756f0fee4af2d53f02bc1403e18550b50d375a22", size = 28150949, upload-time = "2026-10-21T03:44:53.434Z" },
++    { url = "https://files.pythonhosted.org/packages/42/fe/e79d786628d9c0428f72214dbe4b90ee0c625e04d552a604d5235ff35515/av-19.0.2-cp312-abi3-win_arm64.whl", hash = "sha256:79a277b077e3768a0ea9f881ca0b3bc96d4135a8d3a7a579938adb58718d0dfd", size = 20708023, upload-time = "2026-10-21T03:44:56.435Z" },
++    { url = "https://files.pythonhosted.org/packages/08/f5/e7988f64d3debf50748f1c4372a3dac70cfe53720563056cb57bd77771a6/av-19.0.2-cp314-cp314t-macosx_11_0_x86_64.whl", hash = "sha256:b632e026f4375037438a6b2b5d6a489e55bc9504fad22078991ef96211bec2a9", size = 22911715, upload-time = "2026-10-21T03:44:59.378Z" },
++    { url = "https://files.pythonhosted.org/packages/76/86/dbe91321e6b233970c7fdfdb82cb1750a745e5779ab9ee69a6ce2589b1cb/av-19.0.2-cp314-cp314t-macosx_14_0_arm64.whl", hash = "sha256:32a8d37bde9e24ad0cc855140cbeecde17a363d7dc7928dcfc71a34b5f3ed387", size = 18864540, upload-time = "2026-10-21T03:45:02.227Z" },
++    { url = "https://files.pythonhosted.org/packages/5a/c7/afca86772d825f5eb5fd8d1a193b206ed9a4a0d74ffbe5bbe0a19521ed7d/av-19.0.2-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:1e7cb7b66a832bce8996af5b94f1cf4014a05ff51e0005feac4cb2566d711020", size = 36479296, upload-time = "2026-10-21T03:45:05.955Z" },
++    { url = "https://files.pythonhosted.org/packages/b3/71/6c6fc7e80dd5aa71109cb9324638620c40b7de8f677a6446d2f744295587/av-19.0.2-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:b559ff381bd800c46fee6a17d7e22a3443708cdd58d0901ae91d27cf5dd0578c", size = 38467551, upload-time = "2026-10-21T03:45:09.493Z" },
++    { url = "https://files.pythonhosted.org/packages/3f/93/fa67f5d4180e57e7f740053fd855a6d312f4848f1e5582b8d3ab131184dd/av-19.0.2-cp314-cp314t-manylinux_2_31_armv7l.whl", hash = "sha256:91924f5c836b1cbf89fe1522c642f98e89a733124908561fd49dc7a70e9b6d10", size = 46223361, upload-time = "2026-10-21T03:45:13.396Z" },
++    { url = "https://files.pythonhosted.org/packages/25/f9/f98627770ccb4761e8cb87edd8b4bcf91549288bca95130c1a91ea7cdcb8/av-19.0.2-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:ae4618eab172f8135596972252f39c7399291c921e661c1771ba26b9254b800f", size = 37349208, upload-time = "2026-10-21T03:45:17.213Z" },
++    { url = "https://files.pythonhosted.org/packages/7e/3a/183b4f96a604a8544180e256d16f9a6c0534d6b7db22dc22fb0842aa96fc/av-19.0.2-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:8596fad2017d380708de35ddf9d34f808b8488c912cdc3f361691d866d9dc32d", size = 39475989, upload-time = "2026-10-21T03:45:20.658Z" },
++    { url = "https://files.pythonhosted.org/packages/22/6e/84b65c58171a6d75a5d129a9cf856ca730843f8c476f08033e7f9d4a1af6/av-19.0.2-cp314-cp314t-win_amd64.whl", hash = "sha256:9db27c2248112a8eed3edd3ca83cf4405f52a402cda2eb1956035e646e6b99c6", size = 29064804, upload-time = "2026-10-21T03:45:24.24Z" },
++    { url = "https://files.pythonhosted.org/packages/60/4e/d96cc9fff457069c52754f63151a0340cb4886330d58e09061f203696b60/av-19.0.2-cp314-cp314t-win_arm64.whl", hash = "sha256:0e425d631510ca21e47c58f3837a9dceae0453c24e926408c8a12b95239cbbd6", size = 21916888, upload-time = "2026-10-21T03:45:27.298Z" },
++]
++
+ [[package]]
+ name = "beautifulsoup4"
+ version = "4.15.0"
+@@ -98,6 +178,30 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl", hash = "sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f", size = 127913, upload-time = "2026-11-20T23:37:48.117Z" },
+ ]
+ 
++[[package]]
++name = "cffi"
++version = "2.1.1"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/cd/95/31b535a9f0220ae9f357de4a08d57ce89cb417653c2fd9f075f50822a388/cffi-2.1.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:398aff33cee2767e3e781d2554c54bd0dff386bb437581e0d8011fde1a942ec1", size = 184168, upload-time = "2026-08-03T21:19:30.764Z" },
++    { url = "https://files.pythonhosted.org/packages/54/7d/16e5a096677b5e313ca80cd5e5170efa3ea44624a82bb111925522da64b1/cffi-2.1.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:f81b3b8f3d4e343550fa4baa0e479bba9f2d29ce9c2e9b51d1ce1718d7442fcf", size = 184719, upload-time = "2026-08-03T21:19:46.129Z" },
++    { url = "https://files.pythonhosted.org/packages/9d/f4/035513d4117049066b4779dc3b7c0c0fdad175fa13731c9f4003f1cd1478/cffi-2.1.1-cp313-cp313-ios_13_0_arm64_iphoneos.whl", hash = "sha256:b5bdfd1c873d4e093aabc0ca84c4ca6dbc4f752afb5c86f146d9742580c9da2e", size = 194248, upload-time = "2026-08-03T21:19:59.399Z" },
++    { url = "https://files.pythonhosted.org/packages/76/af/2aeb4dbb5fc41a04161ae9ff1518de7cec08e164f44a8ce6a4cf7fd2cd1d/cffi-2.1.1-cp313-cp313-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:31348097ff5bbe827ccc41795d4dd099d9f0625e7def00ee653c137a490c2a6c", size = 196908, upload-time = "2026-08-03T21:20:00.746Z" },
++    { url = "https://files.pythonhosted.org/packages/55/41/4c7042f317b9217502988f0873af87e16ad606dc20f84e546e3e6ce9764c/cffi-2.1.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971", size = 184764, upload-time = "2026-08-03T21:20:03.141Z" },
++    { url = "https://files.pythonhosted.org/packages/d3/7b/d6bbf82b8b96e7391438898c42f5bd96dd02030fd5b64937d248220003e2/cffi-2.1.1-cp314-cp314-ios_13_0_arm64_iphoneos.whl", hash = "sha256:7dbb61fe3a7699468030f71bbe5f8a0e326a151daa91beb11a6fc1f980c55e1c", size = 194064, upload-time = "2026-08-03T21:20:17.148Z" },
++    { url = "https://files.pythonhosted.org/packages/94/e6/bcc91b283be94735e268487a054004f0aa19947b6348fa367db53230abc8/cffi-2.1.1-cp314-cp314-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:f24fb43132a4c6b4cb4eb029492919b2db645be6808d738f244fd146c03c32cb", size = 196720, upload-time = "2026-08-03T21:20:18.268Z" },
++    { url = "https://files.pythonhosted.org/packages/b3/a9/9db617d05d7367c1ad0ab00b3aa6e6f9281edd689b4ee9ea0e5a84e89c97/cffi-2.1.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:661c298b4821edebead0c91edd2b00374d67ad7c5a1f7a91d4442633b79d6a72", size = 184962, upload-time = "2026-08-03T21:20:20.833Z" },
++    { url = "https://files.pythonhosted.org/packages/7d/47/5ecf1023850036e674c77ec4de86182d309ae344e39e7cba984b7df5d647/cffi-2.1.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:0beceaabe56af686895136a2de78db54ecd8e4046b236b8fd6d6cb61389e9bf2", size = 188259, upload-time = "2026-08-03T21:20:31.291Z" },
++    { url = "https://files.pythonhosted.org/packages/c1/8f/9ebe220eab48a093d1a5a5e339ab0dc7316eef3bb04d63c42f0251b61f50/cffi-2.1.1-cp315-cp315-ios_13_0_arm64_iphoneos.whl", hash = "sha256:dddad92b554513a31f272570678ba307fb9f618f05e3d4a5eacafff9eae03e1d", size = 194043, upload-time = "2026-08-03T21:20:48.179Z" },
++    { url = "https://files.pythonhosted.org/packages/ff/69/844bad3ece306c4782c2ecb93597035b6690d48704b803914c199da1e8b3/cffi-2.1.1-cp315-cp315-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:da0e573f9f97159390c89d9f1a9e41908b66d408cc5b58d08cf3847d844c531b", size = 196737, upload-time = "2026-08-03T21:20:49.457Z" },
++    { url = "https://files.pythonhosted.org/packages/0c/75/2f5207ff6d1a613133b23a5203cc0c2a628313b5eb3974d7956ae3c57950/cffi-2.1.1-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:2ae64be792b8966f2c69538199728b290e34726562896df1e5dc8ffd8d8188e8", size = 185002, upload-time = "2026-08-03T21:20:52.173Z" },
++    { url = "https://files.pythonhosted.org/packages/7e/ae/a56fa8c4686ad50e148fcbc8d3ae0d03915ff5c30d795058988c24118cef/cffi-2.1.1-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:4be96343e422f2dfcd12ab5c9f5aebe03f82f737c6bffeca6830b3875cb44aab", size = 188262, upload-time = "2026-08-03T21:21:02.382Z" },
++]
++
+ [[package]]
+ name = "charset-normalizer"
+ version = "3.5.3"
+@@ -275,6 +379,22 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/d4/19/0b6647bf5e331521e55d2b63bfbdc210bd9cd605189273f03614a05f702d/colorlog-6.12.0-py3-none-any.whl", hash = "sha256:30d392604e9110045a2c2aeefc27d7a017abbab63f3a8aee594eac0801df784e", size = 12239, upload-time = "2026-07-23T13:40:39.562Z" },
+ ]
+ 
++[[package]]
++name = "cryptography"
++version = "51.0.1"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz", hash = "sha256:1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483", size = 909613, upload-time = "2026-12-04T04:10:42.507Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/49/7f/8e4e67c45d820ac683a7c99e0542f2f2a30cc7431f1233bda41669edbd29/cryptography-51.0.1-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2", size = 4032048, upload-time = "2026-12-04T04:08:48.094Z" },
++    { url = "https://files.pythonhosted.org/packages/35/03/ad9147111fc679fd06e72a6a27fb07eb03f4390bda1367f946629ab89f9a/cryptography-51.0.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:890b7fa3558f189b2e23386f4465f43ba1271b94e15b5740b742b29317d4643b", size = 4015525, upload-time = "2026-12-04T04:09:15.754Z" },
++    { url = "https://files.pythonhosted.org/packages/7f/1e/d23a0bff86065f42620d4f22972b9d6d13d85820f8322ada1bce8347902f/cryptography-51.0.1-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:6751dd8c1aedc60b4fe0bb2cac64cd09aace74025b0d3214c6a958e7ecf724d2", size = 4265593, upload-time = "2026-12-04T04:09:40.41Z" },
++    { url = "https://files.pythonhosted.org/packages/4b/6c/1f3569f24c197a442a5e3618ff9e2c9bef198fe394072fb4e82fff829087/cryptography-51.0.1-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:2dee44de9454b6530a36f2eb8cc4945c4240b9c5684f6196b19500c5ab647fff", size = 4064259, upload-time = "2026-12-04T04:10:04.952Z" },
++    { url = "https://files.pythonhosted.org/packages/4e/2e/54b40db96aa2db5adb9649bec0d3fdd19a69659b1b4a11e8182a5ca61a1e/cryptography-51.0.1-pp312-pypy312_pp80-macosx_11_0_arm64.whl", hash = "sha256:f6fd4281d300fcdae8e26c8de037ad750eebba51a167199542d3b231992945eb", size = 3980096, upload-time = "2026-12-04T04:10:28.4Z" },
++]
++
+ [[package]]
+ name = "cuda-bindings"
+ version = "13.5.0"
+@@ -353,6 +473,30 @@ nvtx = [
+     { name = "nvidia-nvtx", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+ ]
+ 
++[[package]]
++name = "datasets"
++version = "5.2.0"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "dill" },
++    { name = "filelock" },
++    { name = "fsspec" },
++    { name = "huggingface-hub" },
++    { name = "multiprocess" },
++    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
++    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
++    { name = "packaging" },
++    { name = "pandas" },
++    { name = "pyarrow" },
++    { name = "pyyaml" },
++    { name = "tqdm" },
++    { name = "xxhash" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/2b/fd/7d76cc5023b7cdb01e9ca026675392d2385df9f0b836a50c81123b84c514/datasets-5.2.0.tar.gz", hash = "sha256:f4290d4704dfbc99631a578b56912d66b22def53d3f61d246f6ccc129675490e", size = 695308, upload-time = "2026-11-09T21:37:47.386Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/ae/22/c92c96de701dd7441f553adaaa480801ff3d37575486ef82df651a45f0ec/datasets-5.2.0-py3-none-any.whl", hash = "sha256:4be9e2882caaf5db13eadc39e93f3da2a995187b99acebac1595bf6c58dfa927", size = 608276, upload-time = "2026-11-09T21:37:45.527Z" },
++]
++
+ [[package]]
+ name = "defusedxml"
+ version = "0.7.1"
+@@ -373,37 +517,40 @@ wheels = [
+ 
+ [[package]]
+ name = "doclang"
+-version = "0.7.4"
++version = "0.11.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "lxml" },
+     { name = "typer" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/4b/67/4d923372d3e24e5b367fa65f52780c8bc696936fd98fbcaeeb9a6434d1c4/doclang-0.7.4.tar.gz", hash = "sha256:d7e02b1d905fed7ce90bcbd255f8e28e6d684c83215b160a98413e930beecc51", size = 31628, upload-time = "2026-10-29T15:17:41.33Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/d5/01/ee2a284f60468dcf988c114fbf8dfcce0e3de4461f91fd139a9c8214409c/doclang-0.11.0.tar.gz", hash = "sha256:f360ef8433e789d393d0bcdd731c9bef0c74a80518cb6321aaf7bb7142a727a4", size = 116612, upload-time = "2026-12-04T15:21:44.958Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/10/d7/4bb4a80b001d647949302b9b0f00643f8b6f29d565ec24ddc060dace76a9/doclang-0.7.4-py3-none-any.whl", hash = "sha256:568b2c8985a14b2c21c806f7c2c1a61645ae3d02b567117993e79b93e4df18df", size = 32369, upload-time = "2026-10-29T15:17:40.228Z" },
++    { url = "https://files.pythonhosted.org/packages/5b/24/3aa477b6eb4061dd6c94e13eec0dd219b41e12d20830fed7c3a51bade90a/doclang-0.11.0-py3-none-any.whl", hash = "sha256:5ed135da821d9a238debd564135995f357c4f7be767dc0b71f36329ba272c5d5", size = 127742, upload-time = "2026-12-04T15:21:43.478Z" },
+ ]
+ 
+ [[package]]
+ name = "docling"
+-version = "2.130.0"
++version = "2.156.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "docling-slim", extra = ["standard"] },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/70/ff/9d68bae90e8ca663aa2e8b5ca9e25db50ad8bfd2a6852450b94de55be623/docling-2.130.0.tar.gz", hash = "sha256:f713849d7136511dff1079aeb7eed53bd68c20637c933a69728dbc8564340881", size = 9090, upload-time = "2026-09-22T15:38:15.518Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/77/0d/64bcf3f48c0eb1b4a369e1c4c0c6b87aa4ff4378263ff817b9f76a597978/docling-2.156.0.tar.gz", hash = "sha256:e7290002d50f105d8fbe77da44665aeee60fea138adaceb3847e51fb171af698", size = 9315, upload-time = "2026-12-02T10:15:17.252Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/16/35/422c785d51ddc42a4ba3aa07ac636dd8f593d794578d7017b533496307c3/docling-2.130.0-py3-none-any.whl", hash = "sha256:86f2052018a93c48810efecbd7a9ecb801dd407602c85c49a1006f252a7151ca", size = 5229, upload-time = "2026-09-22T15:38:13.986Z" },
++    { url = "https://files.pythonhosted.org/packages/a1/04/78100f2c98ac8dc8474d84daca8948150cc9f511651e03a3aaf173e996db/docling-2.156.0-py3-none-any.whl", hash = "sha256:10bc0c1b4b11e9c8542f6d59636efa4d79a7e216b60f8958f471ffa88a8c3b38", size = 5367, upload-time = "2026-12-02T10:15:15.744Z" },
+ ]
+ 
+ [package.optional-dependencies]
+ rapidocr = [
+     { name = "docling-slim", extra = ["feat-ocr-rapidocr-onnx"] },
+ ]
++vlm = [
++    { name = "docling-slim", extra = ["models-vlm-inline"] },
++]
+ 
+ [[package]]
+ name = "docling-core"
+-version = "2.96.0"
++version = "2.110.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "defusedxml" },
+@@ -416,13 +563,14 @@ dependencies = [
+     { name = "pydantic" },
+     { name = "pydantic-settings" },
+     { name = "pyyaml" },
++    { name = "requests" },
+     { name = "tabulate" },
+     { name = "typer" },
+     { name = "typing-extensions" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/ed/eb/853a4bfe313dabcbcf0c9e86bb83498ca4d708674b7bc97b159333ae27fa/docling_core-2.96.0.tar.gz", hash = "sha256:6285b2a461a830a7b4da052fef5253a08a141be46ef8a1ce9b4b47b92323b700", size = 375865, upload-time = "2026-09-10T12:16:00.776Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/d8/27/59959b664299680ed8d8e1f7291a815cd23b899a2b3eb0fb9710e8af552b/docling_core-2.110.0.tar.gz", hash = "sha256:3b3f0862d40e1621c50e2294fcdc439f7cd1360798745ba2582a6b5176973f8d", size = 560836, upload-time = "2026-12-07T17:07:37.792Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/92/30/0819c61aeb96584a61101d06ecbe81226db1326c3097aa966411ddf86d4a/docling_core-2.96.0-py3-none-any.whl", hash = "sha256:c88c11452af805402df9477e35fb1ee8e289bdd9007969127dc1d43f760add96", size = 302135, upload-time = "2026-09-10T12:15:58.796Z" },
++    { url = "https://files.pythonhosted.org/packages/94/77/23a7aef16a395c8811e07d5130bdbe4c87ad46939ae217850d8bdd3f31b3/docling_core-2.110.0-py3-none-any.whl", hash = "sha256:2f16100582f6abc4d8407acb8101471223288c6f3a2730f507ef529d2e4136b8", size = 371855, upload-time = "2026-12-07T17:07:36.19Z" },
+ ]
+ 
+ [package.optional-dependencies]
+@@ -457,7 +605,7 @@ wheels = [
+ 
+ [[package]]
+ name = "docling-parse"
+-version = "7.21.0"
++version = "7.28.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "docling-core" },
+@@ -465,33 +613,38 @@ dependencies = [
+     { name = "pydantic" },
+     { name = "pywin32", marker = "sys_platform == 'win32'" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/dc/d3/c0b03384b7735261662a5298837f5da49727ba0bf0d63baaeedc97236955/docling_parse-7.21.0.tar.gz", hash = "sha256:babbd8b43deb69706963ebc9b54283b458395a53519f68fd4bd0e7c5f793943b", size = 7035738, upload-time = "2026-09-22T09:53:15.861Z" }
+-wheels = [
+-    { url = "https://files.pythonhosted.org/packages/4a/a2/4e5d37d7b2d1381c84c964ebbd1137a3f39e9ca2a2062e5e8ddf36e0596d/docling_parse-7.21.0-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:3034ce9555cc2415c6320d213c738b66aad7437283f8fcd57a53da7bf82b239c", size = 9876040, upload-time = "2026-09-22T09:52:31.572Z" },
+-    { url = "https://files.pythonhosted.org/packages/1b/38/e0d184289374d30c294c1a03888da413e4c4faf2fc1e95f83179102b45c8/docling_parse-7.21.0-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ad88d0da5e523ddaa0d3ede24e049a3747bb3cbf74a5915f59d7db2e54fa5dd2", size = 10433735, upload-time = "2026-09-22T09:52:33.286Z" },
+-    { url = "https://files.pythonhosted.org/packages/01/2c/67569c83b5725ebcb2a3acca146d0e456ba4ba13e9d861dca88479140600/docling_parse-7.21.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1b63ec697fb30a61f097731a2583616d0952c2ae46e52291960649e959d7cc7d", size = 10840036, upload-time = "2026-09-22T09:52:34.934Z" },
+-    { url = "https://files.pythonhosted.org/packages/a4/15/a5eb73ff895ec1def9ca3f5ec2544b95d93132b8ca6c24529beff4994e57/docling_parse-7.21.0-cp311-cp311-win_amd64.whl", hash = "sha256:dc3070dba51d2aecba0ad717bf83751520efa9f6303407cc10bf67281e72faa9", size = 11881837, upload-time = "2026-09-22T09:52:36.883Z" },
+-    { url = "https://files.pythonhosted.org/packages/3d/08/22c363f3087c168b3ddcacb9dbf8ddbef2d3781d6fcf35f020b58d8d6bb2/docling_parse-7.21.0-cp311-cp311-win_arm64.whl", hash = "sha256:550607bc26f98855c705efdb8a6ca9e98320b4af7387e93d57d405d7dd36ff6c", size = 9159710, upload-time = "2026-09-22T09:52:39.624Z" },
+-    { url = "https://files.pythonhosted.org/packages/e8/01/ab0bc90129114dd2ed95878a04c8849ebb19c716616ee29cc4c4a97cd099/docling_parse-7.21.0-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:1545bebceee3af17b7c0b89c1c1de4c30e0803788fb9dd52303ef361cbce5bc4", size = 9878193, upload-time = "2026-09-22T09:52:41.233Z" },
+-    { url = "https://files.pythonhosted.org/packages/b2/dd/6f99faf46f6be1e0a2378ab0b31296c192de916bed9e230b532c183f436f/docling_parse-7.21.0-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:fa30c2faa8e5ced8d979e46f39d9b006d22e9eaefad7d6a28cf5862bcae2d7fc", size = 10437224, upload-time = "2026-09-22T09:52:43.349Z" },
+-    { url = "https://files.pythonhosted.org/packages/2e/63/1d1bae835bbef978dd6663e902b1c5883353fea2f57102807b7c4a0df9aa/docling_parse-7.21.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9b6b35b51571d8f6d7f36cb6220f3aaf3857c5b8c9dfcf613195d6e48012e70c", size = 10845287, upload-time = "2026-09-22T09:52:45.129Z" },
+-    { url = "https://files.pythonhosted.org/packages/60/aa/fd18638654ed68d1de8a7c20fb59d004e1429ce485a2f0ad5ba7a829f24a/docling_parse-7.21.0-cp312-cp312-win_amd64.whl", hash = "sha256:1380c75534fd6d0f9c01e41e32417c72011c002dc4dd5b9e3072794ce8189b01", size = 11886263, upload-time = "2026-09-22T09:52:48.997Z" },
+-    { url = "https://files.pythonhosted.org/packages/08/64/b90ea35ca149a01e346a7aa4b5a75df44c16896c8cd04f696c6725bea671/docling_parse-7.21.0-cp312-cp312-win_arm64.whl", hash = "sha256:22f682ce3b96fd8c51ee348efdd2be27acd70c20e2713dbff232bd7e10f7c755", size = 9160121, upload-time = "2026-09-22T09:52:51.667Z" },
+-    { url = "https://files.pythonhosted.org/packages/53/94/836d8fe9d079bc1d1d92498386e9ab7000bc7d1ae5154134e9677d8ec27a/docling_parse-7.21.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:da68374d71ad50fde66318db0034e56159fb74bf2f73602084b986471f2faee6", size = 9878142, upload-time = "2026-09-22T09:52:54.478Z" },
+-    { url = "https://files.pythonhosted.org/packages/94/9e/dcd2704f99ac831bc736c0c2bf30cedeb168cba908536f825946bec9f729/docling_parse-7.21.0-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3d554d9f12b5d8d3d3b239afdcfad53996b4912d6d8e61dfd7635ecb4b15663a", size = 10437326, upload-time = "2026-09-22T09:52:57.327Z" },
+-    { url = "https://files.pythonhosted.org/packages/1d/39/51f01a03c39e40939f0e8761bb399462ddc2cb9d95920f59f84615468d9e/docling_parse-7.21.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:40201d5ffbdae0d21d52ecfd5c5045167caec27330a66706c35abc128fd33f40", size = 10845161, upload-time = "2026-09-22T09:52:59.175Z" },
+-    { url = "https://files.pythonhosted.org/packages/91/f4/9b900d863146dcd42c9eb984aaa41b5bcaeffe51f8743ca13f9ae3f0ee1d/docling_parse-7.21.0-cp313-cp313-win_amd64.whl", hash = "sha256:10b612c08c537221d5e1ab927a2226602479801e4132d6ebeea131fee9a09c72", size = 11886411, upload-time = "2026-09-22T09:53:01.888Z" },
+-    { url = "https://files.pythonhosted.org/packages/bc/ff/9ed39e6bdc256df9a4f69b3e0c33dcd7b7cdc9a491ee5da6be9645fe4a47/docling_parse-7.21.0-cp313-cp313-win_arm64.whl", hash = "sha256:e3f8740bad16bbc1d264708153751787529a06777a0cb51e29242e5ad7f4fd30", size = 9160130, upload-time = "2026-09-22T09:53:04.334Z" },
+-    { url = "https://files.pythonhosted.org/packages/97/87/fa8ac21dddf36ee89531e0c8de316e50003885551a99ec0e6eccd76efb12/docling_parse-7.21.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:fe2a63c0b92ec73fcc0db674ee57ed9972ea2661c08eaf40c099976acd58e708", size = 9878785, upload-time = "2026-09-22T09:53:06.226Z" },
+-    { url = "https://files.pythonhosted.org/packages/7b/f7/a29021e0953b4f562c673bb8adf9737a35fc34500680553a05cbfaf6c085/docling_parse-7.21.0-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:40bfdf4e7ede1557b58c1680aea1fba1c22bf512e786d2889973fe330178d8df", size = 10437964, upload-time = "2026-09-22T09:53:08.473Z" },
+-    { url = "https://files.pythonhosted.org/packages/43/1b/8058f7a4a96ea97ee4a6fe53525c3505b5ca8e95361dce82223c40595c58/docling_parse-7.21.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8f79205a3ae29104720b6136ed581b0574b3f365984eea5239d9e89ba4196032", size = 10845654, upload-time = "2026-09-22T09:53:10.309Z" },
+-    { url = "https://files.pythonhosted.org/packages/48/f1/82049b4c466df0c87864481b80d874cf4c1880a4b7a70c587f608400aced/docling_parse-7.21.0-cp314-cp314-win_amd64.whl", hash = "sha256:d3c57efa2ab1759373c440a2d869d08ff1079a9a3244231c7167b1e85440de51", size = 12322863, upload-time = "2026-09-22T09:53:12.31Z" },
+-    { url = "https://files.pythonhosted.org/packages/f4/3f/a5d44d7f51a5f3e2e96620c59770de7a98f3299d98959c1ec9b289937f61/docling_parse-7.21.0-cp314-cp314-win_arm64.whl", hash = "sha256:8cda2b5a6e8e9933ef68a114f283dfa83f6a2876ae70468ed055dbb0cdc8914b", size = 9528726, upload-time = "2026-09-22T09:53:14.311Z" },
++sdist = { url = "https://files.pythonhosted.org/packages/41/47/e3e93b7e6250ddffeea3b2cd01ef39029374f109164db16d6403f2c052fc/docling_parse-7.28.0.tar.gz", hash = "sha256:00dc924dacb51717aed46ae8293feec5c66f7ebf92eda349c54aaa1f3ab162ca", size = 7499632, upload-time = "2026-11-24T16:41:36.627Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/ad/02/92e8793749d2bd8859ba2eba154c6e65cb2abfefb6574a52c4e9ac117929/docling_parse-7.28.0-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:cffcb67601b1d4afe3f8615351f3a2bede1fd3976bb0f8e7a2675f62a1438b12", size = 10304253, upload-time = "2026-11-24T16:40:39.541Z" },
++    { url = "https://files.pythonhosted.org/packages/da/97/3659fda46f3907b996ff5eb16da2464143cf693b1cea83fab2d99920843a/docling_parse-7.28.0-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:82c1f08e63a6a57516ed68f4fa697f74f07414917b05e4d0eb319d2570f9906f", size = 11107661, upload-time = "2026-11-24T16:40:41.556Z" },
++    { url = "https://files.pythonhosted.org/packages/9e/b0/a0c90acb575bdf02e1d59b26f094e88b7a90b7710260b2b2a3ca41185b69/docling_parse-7.28.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a6e13390894c40dc6eb4ca936f7df3c35c8291e44bfb33a3156a512600e63630", size = 11586916, upload-time = "2026-11-24T16:40:43.756Z" },
++    { url = "https://files.pythonhosted.org/packages/66/87/58605070273445913fb79e54992c41480f49e450a25d6add02b3f0e21a26/docling_parse-7.28.0-cp311-cp311-win_amd64.whl", hash = "sha256:a40e8c6a7c9d78f55b31fad75f7da252c4b089976e74e53cd0058e3d49c55f4b", size = 12608660, upload-time = "2026-11-24T16:40:45.853Z" },
++    { url = "https://files.pythonhosted.org/packages/4a/c2/9aa832e48f23bc7b1a2c0baa53355744e24c8f9b69ff07a676eeae7c037e/docling_parse-7.28.0-cp311-cp311-win_arm64.whl", hash = "sha256:e96dabb89c35dac067677e72eae47a3031eb7a08ee89a31d3116d4ede07daf69", size = 9820349, upload-time = "2026-11-24T16:40:48.189Z" },
++    { url = "https://files.pythonhosted.org/packages/d4/cb/ea0ff1c1cac8e0ec305042fa6e02312fdf008831859b9bd9231f1bc19566/docling_parse-7.28.0-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:b7a4c21158105252ffa2484999ba26793ac47440023153747422c06d625670c1", size = 10306062, upload-time = "2026-11-24T16:40:50.219Z" },
++    { url = "https://files.pythonhosted.org/packages/64/99/80a72a460109cec4e26c91ee839c61ab27b35362e63a144f42cc9d078034/docling_parse-7.28.0-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6eaef9a0142282b0b8bde70857fa2e4ebded315443fc11df53d2d56e5dcc79b5", size = 11109954, upload-time = "2026-11-24T16:40:52.667Z" },
++    { url = "https://files.pythonhosted.org/packages/6f/ea/bab07eb90dd3b5458033eb13463ceeb55c070648bcc71777cb7e5e18ded9/docling_parse-7.28.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4c98838394d7385b3fc00010cbe929da1a238a4760997fd52588842c33599539", size = 11592599, upload-time = "2026-11-24T16:40:54.873Z" },
++    { url = "https://files.pythonhosted.org/packages/71/72/dd34fe4291f8a607b7f42c59feb82ef90ec8d1dc189ea74c23ff20b111e0/docling_parse-7.28.0-cp312-cp312-win_amd64.whl", hash = "sha256:302f17dae41a445afd1d6470841a39833ebdf2c07b554e54928be2b4e14927af", size = 12616056, upload-time = "2026-11-24T16:40:56.978Z" },
++    { url = "https://files.pythonhosted.org/packages/08/65/231601b3892506e70e07d41234ebc032a6ea0446e8ce7d1e0c347de31a24/docling_parse-7.28.0-cp312-cp312-win_arm64.whl", hash = "sha256:09d423ba948159318b739723b58c02fad6ad625c524d7382f052829eb627ad2d", size = 9821731, upload-time = "2026-11-24T16:40:59.299Z" },
++    { url = "https://files.pythonhosted.org/packages/86/f1/8536fa2e88c69a27dbf1cbfc923751a85c980468461f8e3de209bf5e1fae/docling_parse-7.28.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:9af117df89a5a211601d4854e0fef797ef45b1ac10221fb99d65beb510330895", size = 10306043, upload-time = "2026-11-24T16:41:01.69Z" },
++    { url = "https://files.pythonhosted.org/packages/2d/cd/c63c1a2bcf7d7e4461e575d9aadc7c00b7aef0fbc3231bddef6dad8c4e74/docling_parse-7.28.0-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cdb9acf1536fc25ac97ee004f39f7ad6613d683b8d98e8e16a81d60941cb3aa8", size = 11110581, upload-time = "2026-11-24T16:41:04.051Z" },
++    { url = "https://files.pythonhosted.org/packages/6f/3f/a0f6d1674d87a466b8690cd16a5e3868f3659e0e0cb3bc2f9a8e27d674d6/docling_parse-7.28.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:985ad31178bd0bd783bfaee19bdb8e09035026f6b1af1d8e078035e90c73b6ad", size = 11592307, upload-time = "2026-11-24T16:41:06.074Z" },
++    { url = "https://files.pythonhosted.org/packages/5a/2c/90dd22fd7d13b1547de22ad1dff66890973949e0168f82cfd544b227c91f/docling_parse-7.28.0-cp313-cp313-win_amd64.whl", hash = "sha256:96be5ff973bf67daeea669f80e9c4f64822669bc51059998d5cca40628dbad33", size = 12616023, upload-time = "2026-11-24T16:41:08.474Z" },
++    { url = "https://files.pythonhosted.org/packages/7a/48/5bf6099ccef3b12f66861e1d001859b1f48dcd142ad731cd0a5bcdca1345/docling_parse-7.28.0-cp313-cp313-win_arm64.whl", hash = "sha256:45522c65155e568e06e0a422885026b33bab7f386cf79682a5d05e8987d01a7c", size = 9821552, upload-time = "2026-11-24T16:41:10.852Z" },
++    { url = "https://files.pythonhosted.org/packages/68/8d/c74aa42d543ffce37dffc9305651cf483c659078eec29ea09ec014eb02a7/docling_parse-7.28.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:3efef92f85f11bbf30da6e09aee06a5e14bc4e7da2376fa831fe2bcd1c19da2d", size = 10307723, upload-time = "2026-11-24T16:41:13.124Z" },
++    { url = "https://files.pythonhosted.org/packages/a5/25/508a3020d02980afbd966df26057cdc6ed876754982546ca725c6c880b6c/docling_parse-7.28.0-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3ff98f45f7a30a571ea3f5d32b0dfa5c47b4ce6742bd145c227f3b5cb6fc40a5", size = 11111800, upload-time = "2026-11-24T16:41:15.604Z" },
++    { url = "https://files.pythonhosted.org/packages/34/f4/672daf239897bdd744a555de73f757eb5cbc23f95cafab95de12ac3cb413/docling_parse-7.28.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5bdd78f2a2113421a37055bdba92f7f3d8386bdc06be3c6fe554126ea23bcb49", size = 11592612, upload-time = "2026-11-24T16:41:17.948Z" },
++    { url = "https://files.pythonhosted.org/packages/95/34/66ad2b5346796ad9e53d3b14f178429697d76ec676343c72387f42f2e7ff/docling_parse-7.28.0-cp314-cp314-win_amd64.whl", hash = "sha256:71ab79f5262185fd34a5fc9b4f31acbb4c7ab1367873dc45a11d4ead6377bb21", size = 13067732, upload-time = "2026-11-24T16:41:20.278Z" },
++    { url = "https://files.pythonhosted.org/packages/10/23/eb1a4e4085055736959de42abe29ba9f24e0aff3472a48910ddd88d806f7/docling_parse-7.28.0-cp314-cp314-win_arm64.whl", hash = "sha256:b75e972d7350908a8ef5af5426096d5e45595cdb9940f12c250cd54636762c15", size = 10214293, upload-time = "2026-11-24T16:41:22.862Z" },
++    { url = "https://files.pythonhosted.org/packages/d3/1c/e61638f91b5e5b99f41b3a60d9672848f256d01ca443fe0c39f9812fa9d4/docling_parse-7.28.0-cp315-cp315-macosx_14_0_arm64.whl", hash = "sha256:fc617f49cd572e91ece01728222a43e93e100a1fc01f1510034e883d1ea669b9", size = 10307730, upload-time = "2026-11-24T16:41:25.378Z" },
++    { url = "https://files.pythonhosted.org/packages/f8/06/7ea836884dffb37c6d9aa99ce5749a06469b0a6270aba11cfeb2da2d9fdb/docling_parse-7.28.0-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2b396b00bc80b997606f2419634e66874576b8e789e4d0319a601e09f01e8da4", size = 11111803, upload-time = "2026-11-24T16:41:27.711Z" },
++    { url = "https://files.pythonhosted.org/packages/f4/ec/f3088eb9ad2b22d9e685681d3ca52bfb3eeb661abc84e7e1e0bb11283781/docling_parse-7.28.0-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8069b6147e2bad37bb83b05de0e05304aa0821f9fd767b0fd8660798d9e72f86", size = 11592612, upload-time = "2026-11-24T16:41:30.04Z" },
++    { url = "https://files.pythonhosted.org/packages/78/0f/bde29d76cf24633c17bfb79c5c505b4ad343e5b958e6d7ab53860893c74e/docling_parse-7.28.0-cp315-cp315-win_amd64.whl", hash = "sha256:3e17b441eb5ba8fe36482ed900d724e24733ad379ada172b77a3b6de2b33f3ed", size = 13067739, upload-time = "2026-11-24T16:41:32.699Z" },
++    { url = "https://files.pythonhosted.org/packages/4c/37/bfb73f49dfca60a4dc09d0ed36f32786b2bc4db88cce7f254d5b35c524d1/docling_parse-7.28.0-cp315-cp315-win_arm64.whl", hash = "sha256:9a9df688d4391c39a57953582b1e938cff2211fc0d5cfbfca70a8a039aac6e16", size = 10214285, upload-time = "2026-11-24T16:41:34.711Z" },
+ ]
+ 
+ [[package]]
+ name = "docling-slim"
+-version = "2.130.0"
++version = "2.156.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "certifi" },
+@@ -504,9 +657,9 @@ dependencies = [
+     { name = "requests" },
+     { name = "tqdm" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/0e/d5/4db4fd7e756d40db15b07ad072294548b0f508fb35fdd3496fa191223822/docling_slim-2.130.0.tar.gz", hash = "sha256:d45b467d322cd15f03fcc1e792bd4a52aa2dc075dfee229b13ae43a8603f82a6", size = 708768, upload-time = "2026-09-22T15:36:53.243Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/80/50/80b368857136ee14784500f1d17b6f0d267c1a705e94981dce74c94a41c7/docling_slim-2.156.0.tar.gz", hash = "sha256:cc36ee00106c25654d3aec2b92bf7fc873e5ef937f6ab458b9951416f052a763", size = 1114656, upload-time = "2026-12-02T10:13:42.13Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/db/57/9e21add9ec842b314d4d193db8c4186354b872529ef3a17f8aeedbd0c515/docling_slim-2.130.0-py3-none-any.whl", hash = "sha256:913043ee069eb4f107d47ebfca8bdbfbfd7ec84160a7193b7260777e3adbea19", size = 876695, upload-time = "2026-09-22T15:36:51.06Z" },
++    { url = "https://files.pythonhosted.org/packages/58/59/0a71a6e38e0777c9e4f77100e02eff0289ce57bd578acd71d206dcf302c9/docling_slim-2.156.0-py3-none-any.whl", hash = "sha256:dc024f1a1c5546675531ac78dc090ea34037e799bcb0b18941a3cb2a828b7d34", size = 1331014, upload-time = "2026-12-02T10:13:40.251Z" },
+ ]
+ 
+ [package.optional-dependencies]
+@@ -514,6 +667,16 @@ feat-ocr-rapidocr-onnx = [
+     { name = "onnxruntime" },
+     { name = "rapidocr" },
+ ]
++models-vlm-inline = [
++    { name = "accelerate" },
++    { name = "einops" },
++    { name = "mlx-vlm", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
++    { name = "open-clip-torch" },
++    { name = "peft" },
++    { name = "qwen-vl-utils" },
++    { name = "timm" },
++    { name = "transformers" },
++]
+ standard = [
+     { name = "accelerate" },
+     { name = "beautifulsoup4" },
+@@ -547,6 +710,15 @@ standard = [
+     { name = "websockets" },
+ ]
+ 
++[[package]]
++name = "einops"
++version = "0.8.2"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/2c/77/850bef8d72ffb9219f0b1aac23fbc1bf7d038ee6ea666f331fa273031aa2/einops-0.8.2.tar.gz", hash = "sha256:609da665570e5e265e27283aab09e7f279ade90c4f01bcfca111f3d3e13f2827", size = 56261, upload-time = "2026-01-26T04:13:17.638Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/2a/09/f8d8f8f31e4483c10a906437b4ce31bdf3d6d417b73fe33f1a8b59e34228/einops-0.8.2-py3-none-any.whl", hash = "sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193", size = 65638, upload-time = "2026-01-26T04:13:18.546Z" },
++]
++
+ [[package]]
+ name = "et-xmlfile"
+ version = "2.0.0"
+@@ -621,6 +793,18 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl", hash = "sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f", size = 221738, upload-time = "2026-09-18T17:50:41.341Z" },
+ ]
+ 
++[[package]]
++name = "ftfy"
++version = "6.3.1"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "wcwidth" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/a5/d3/8650919bc3c7c6e90ee3fa7fd618bf373cbbe55dff043bd67353dbb20cd8/ftfy-6.3.1.tar.gz", hash = "sha256:9b3c3d90f84fb267fe64d375a07b7f8912d817cf86009ae134aa03e1819506ec", size = 308927, upload-time = "2024-10-26T00:50:35.149Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/ab/6e/81d47999aebc1b155f81eca4477a616a70f238a2549848c38983f3c22a82/ftfy-6.3.1-py3-none-any.whl", hash = "sha256:7c70eb532015cd2f9adb53f101fb6c7945988d023a085d127d1573dc49dd0083", size = 44821, upload-time = "2024-10-26T00:50:33.425Z" },
++]
++
+ [[package]]
+ name = "h11"
+ version = "0.16.0"
+@@ -777,6 +961,16 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/07/30/b8bcfb01a2514cb7554a048ed52883de276e66d757c3cc535a3c29eb9e98/latex2mathml-3.81.1-py3-none-any.whl", hash = "sha256:c337668441b71c819b6733905a8058ba9a9d767bae11a0c5fdacb3aff31361bd", size = 79159, upload-time = "2026-09-07T19:55:09.611Z" },
+ ]
+ 
++[[package]]
++name = "llguidance"
++version = "1.9.1"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/1e/2e/3b0e13c1e01d5598708a6e7b77c55f3ae9c6c4e242a50a239f03ee800630/llguidance-1.9.1.tar.gz", hash = "sha256:3ba1b37585d07f50bb73e06dca6d45c88c9d5801789c071c8ff784c9dbcc5c46", size = 1196000, upload-time = "2026-09-30T19:13:37.491Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/73/be/bd4f79bb2a88ee1ec0e677b61e4256e6008c677d68c996029af344f4eecc/llguidance-1.9.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:2d7aa419d8b63a528347f73ee57185b4172c8bb09287e5ef9eefe3eb6d709356", size = 3127781, upload-time = "2026-09-30T19:13:10.625Z" },
++    { url = "https://files.pythonhosted.org/packages/6e/6e/f4acb8bd966e3533ebc888eeb7854482ece71668e002401a41bbfe37dd07/llguidance-1.9.1-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:a942487cd6221b793df3a11450881a6c9d25a45460a900c56d99b682633c45fe", size = 3141060, upload-time = "2026-09-30T19:13:23.717Z" },
++]
++
+ [[package]]
+ name = "lxml"
+ version = "6.2.1"
+@@ -1076,6 +1270,138 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+ ]
+ 
++[[package]]
++name = "miniaudio"
++version = "1.73"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "cffi" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/1b/8b/2da6a5df7be82ff56810bd90fb79ef3574b2ffd121caa168d3cba4498f9d/miniaudio-1.73.tar.gz", hash = "sha256:6652da7e60fabde24d4f3b56c062d4be5f3bfb626818c5a2877f2c782d6e2c4f", size = 1143250, upload-time = "2026-11-10T20:11:18.627Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/6a/e8/38f1dc93057a0a0add1e52f1a0c16d9e43ef10b7b3e3206ba541cb005cfc/miniaudio-1.73-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:1cd705a791e457d4745271da6939b0ce2eb025351f2cf4bacf620febb18983b8", size = 384055, upload-time = "2026-11-10T20:09:47.787Z" },
++    { url = "https://files.pythonhosted.org/packages/f7/ac/359fc3e924f8a58f4a507a288abd842bbc669f02831899c13ee87725aa8d/miniaudio-1.73-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:cbce1b8d95c20781d161c229ae8d7f5b6bbc649cd1b2c72823f9f2c883787a8e", size = 386286, upload-time = "2026-11-10T20:10:01.646Z" },
++    { url = "https://files.pythonhosted.org/packages/d2/ce/73123627d66f490e6b98a27778f551bb688dd697f80b3a8bdc74ba343dcd/miniaudio-1.73-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:312d41156721ca2e64740079805d5770aa73af8410bab290a627c14295735fd6", size = 386283, upload-time = "2026-11-10T20:10:14.116Z" },
++    { url = "https://files.pythonhosted.org/packages/69/5a/a258df2d69903ecd126e6401f71047f8ebb61cd7ae4f3fcf1db6bfe5e1d3/miniaudio-1.73-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:2a53a82faf51b499db439a8916237b0ad21797395c86b1be73db4006634cd121", size = 386244, upload-time = "2026-11-10T20:10:27.527Z" },
++    { url = "https://files.pythonhosted.org/packages/3a/00/8c8bee06d58c3424a1f653c21afc68e893f0cc81aebbc5a9a7c412e24bb5/miniaudio-1.73-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:6b18bfcff330801abacd007b69eb09e59e14e3f8e9c0429b59ecf63f89c867b6", size = 386616, upload-time = "2026-11-10T20:10:40.382Z" },
++    { url = "https://files.pythonhosted.org/packages/53/60/c621a936553211aa30dee294aa50955e1f6bb65120ee0cc1f871a4b28ce5/miniaudio-1.73-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:31f87f425f5d5449746eeecc66875cf134aa0f04295e38ead526f1cfba4d6523", size = 388029, upload-time = "2026-11-10T20:10:54.187Z" },
++    { url = "https://files.pythonhosted.org/packages/97/76/c30baf3f7c5db1695ba41bf2d845409f58553dd3c2ac8252c476e1c80698/miniaudio-1.73-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:e4df21c109139616d32dacb8e31ee44dd14c47196235c08ca9eb21a3ef57b877", size = 388142, upload-time = "2026-11-10T20:11:06.758Z" },
++]
++
++[[package]]
++name = "mlx"
++version = "0.32.5"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "mlx-metal" },
++]
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/40/cc/6ece81f054644389c63f9f28a21d4f00afd715abae52f5ab2adf31e23aa4/mlx-0.32.5-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:e36d69a23634d9a9be2ca73cee394481768fa79c0616f106bf8304869fb1bc93", size = 676139, upload-time = "2026-11-25T05:32:58.845Z" },
++    { url = "https://files.pythonhosted.org/packages/01/48/8a5ee38e81d999ab1438a0dfdce32e46a3d737cf6aeee7fab89ab4b674a8/mlx-0.32.5-cp311-cp311-macosx_15_0_arm64.whl", hash = "sha256:1c17b94187714f936f14e2cd45b16e43c9d33e9ecafd62d4788863e47448f24f", size = 676137, upload-time = "2026-11-25T05:33:00.14Z" },
++    { url = "https://files.pythonhosted.org/packages/49/ed/6916adac21dc714e54dc4380d138e78e576353f47f3f28d90a62388a67da/mlx-0.32.5-cp311-cp311-macosx_26_0_arm64.whl", hash = "sha256:da5d138c6f12a5573a2efb2c50acdecdf3fe4962d8a931de937df4e61b5640a2", size = 676122, upload-time = "2026-11-25T05:33:01.837Z" },
++    { url = "https://files.pythonhosted.org/packages/40/c4/58ec2bb5c22c6eee0376551e1ed546c68b96b1526be8803047ee15e18b22/mlx-0.32.5-cp311-cp311-macosx_27_0_arm64.whl", hash = "sha256:4a22f3548b4e1b9efb963317db0d35841bc0c306d001b3cd079db6a7ced0bb0e", size = 676126, upload-time = "2026-11-25T05:33:03.154Z" },
++    { url = "https://files.pythonhosted.org/packages/e1/54/f82a1fe2a82f105ab97233963a2070b40210cc6e7ffad840fcb70befa1b5/mlx-0.32.5-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:d3564cd8286642ce93d74f7a303899c15a45705278766a09c34fa155da4489c4", size = 675709, upload-time = "2026-11-25T05:33:10.041Z" },
++    { url = "https://files.pythonhosted.org/packages/bc/0f/7627a22bb471231c4e0c4bd0e451d30920a3dd7e4b51f09ebbb2b0a5eb02/mlx-0.32.5-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:2d6eb9f9253459670177caada380e6ff7bada9fadd86344ed02465d1d0fc6cef", size = 675709, upload-time = "2026-11-25T05:33:11.29Z" },
++    { url = "https://files.pythonhosted.org/packages/68/68/208316be3ce92e004d9eaf3d8bc67605fc7a2e9edeb2b4e89e2a838f7c3f/mlx-0.32.5-cp312-cp312-macosx_26_0_arm64.whl", hash = "sha256:6f0173bd5e58f71f8067d9784a9e9f0fcff797bc7820d698afc07482fd4674e1", size = 675762, upload-time = "2026-11-25T05:33:12.652Z" },
++    { url = "https://files.pythonhosted.org/packages/c7/e7/12383d2f53c6b01e37efab0d1ac5af8c1ada4fafbad579fa9f52e86cac4a/mlx-0.32.5-cp312-cp312-macosx_27_0_arm64.whl", hash = "sha256:098dd442a2a60b5709cbbcce041d879af7cabcc6c1332dffbfb39685c4f787a4", size = 675762, upload-time = "2026-11-25T05:33:14.041Z" },
++    { url = "https://files.pythonhosted.org/packages/be/9c/2b24f1df996286ddb656b509ae0d2a732878a8491712e91bb234d85c459b/mlx-0.32.5-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:4e073e8a5668bb957dbee82a571e7c8379bcd75f0a24a986228d661ab90bcd05", size = 672013, upload-time = "2026-11-25T05:33:21.479Z" },
++    { url = "https://files.pythonhosted.org/packages/f1/0a/5d697bd23f4c005abaf74962333e02ad9bfc3e4ae5e3b2150b16bcae4d3b/mlx-0.32.5-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:b7e459563ee0b76593e359656978115a78a871d33e0fae28398652a34ec2c336", size = 672011, upload-time = "2026-11-25T05:33:22.976Z" },
++    { url = "https://files.pythonhosted.org/packages/8f/39/b8604a19abade2cd0887c43a69e9ff49c11b1f96e865b5e661e81acdf0f0/mlx-0.32.5-cp313-cp313-macosx_26_0_arm64.whl", hash = "sha256:3796189c8f94b1bc4380ded80ea4edafb595ee76d54ee72710037fa0888c83ca", size = 672085, upload-time = "2026-11-25T05:33:24.211Z" },
++    { url = "https://files.pythonhosted.org/packages/14/fd/d63c00c0eb7bed627922bcd8a0ab075e5f4cea85fbeb623480d4b2bdf22d/mlx-0.32.5-cp313-cp313-macosx_27_0_arm64.whl", hash = "sha256:5d7269c4472c5c784a979e0a9cbf7fa15727c959cf5dde279aa9cb999e80134b", size = 672090, upload-time = "2026-11-25T05:33:25.767Z" },
++    { url = "https://files.pythonhosted.org/packages/d1/54/f7bf42425c34f6318da7355ce482c868d6a040e4a256e2d933548414aeb4/mlx-0.32.5-cp313-cp313t-macosx_14_0_arm64.whl", hash = "sha256:50c966985b4125c3ee50ec35abd4b16d5415674c3b2538d82371d7426a4c24bd", size = 696661, upload-time = "2026-11-25T05:33:32.259Z" },
++    { url = "https://files.pythonhosted.org/packages/7a/e0/22054a26e3717f38432082a0bcbfb39f93e40f85748690ab644a6a230662/mlx-0.32.5-cp313-cp313t-macosx_15_0_arm64.whl", hash = "sha256:7337663af055f7977b4f26f4d8914371e75b13dab9a06d618703c5c9f542992a", size = 696664, upload-time = "2026-11-25T05:33:33.452Z" },
++    { url = "https://files.pythonhosted.org/packages/37/6f/f35fefd7ae57152f1d43c28051732f46122206c260665764f7d07aa9a4c1/mlx-0.32.5-cp313-cp313t-macosx_26_0_arm64.whl", hash = "sha256:78b9c819d0acd486500fabba1a3db4aa87acfb92746b0b8c29ff9b31d792c75b", size = 696657, upload-time = "2026-11-25T05:33:34.721Z" },
++    { url = "https://files.pythonhosted.org/packages/03/16/ff9bffca106677398bd4593c465f2922eedff15d1117efadf8e5ec73341e/mlx-0.32.5-cp313-cp313t-macosx_27_0_arm64.whl", hash = "sha256:40656dd3d1ec7ddc88f2ba0d4572f64ab6577940feb71d8aa57abc396478661d", size = 696658, upload-time = "2026-11-25T05:33:35.948Z" },
++    { url = "https://files.pythonhosted.org/packages/66/ec/6cedcbb4d73cf883318d19f364d77e01895b0c13f58fc6b039d77307fbb4/mlx-0.32.5-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:4fbef7eda29f5688e7df12378ebf5c1428d40289d8348f93abf49bbeeadfcbd9", size = 672884, upload-time = "2026-11-25T05:33:42.423Z" },
++    { url = "https://files.pythonhosted.org/packages/45/67/8f062c18612193611c88952724f588cb10c9fcbce59ff46a6b2b76b6b1d6/mlx-0.32.5-cp314-cp314-macosx_15_0_arm64.whl", hash = "sha256:9025bdb69eddb265e681d5b242e0a482a108c6e7471276e9d60c8f68a1d526a1", size = 672886, upload-time = "2026-11-25T05:33:43.845Z" },
++    { url = "https://files.pythonhosted.org/packages/5b/8d/55c78da00de97fa857d1f7b3ecbd30a436a4f702537ef87d24a106048ae2/mlx-0.32.5-cp314-cp314-macosx_26_0_arm64.whl", hash = "sha256:e6cae3447cf0b144da19061261180f8bded958187aa58ead54722e2c16d2001a", size = 672934, upload-time = "2026-11-25T05:33:45.085Z" },
++    { url = "https://files.pythonhosted.org/packages/ab/ec/9063fb09fbcdb5fbadcd04ac5c7b4207bdff8d68984569ee28a26b947b12/mlx-0.32.5-cp314-cp314-macosx_27_0_arm64.whl", hash = "sha256:2e5ea651dbea067f6fa880569fcc0248d85a7a282cebaade6e93c5d3e11cc4aa", size = 672932, upload-time = "2026-11-25T05:33:46.575Z" },
++    { url = "https://files.pythonhosted.org/packages/2a/cd/83ec009add76dee1247e6ddf59b9b4610d244c77f02943b3567510d283c9/mlx-0.32.5-cp314-cp314t-macosx_14_0_arm64.whl", hash = "sha256:718a9bbc005bb0ef4c8f136c0d48dd8b5d5af1beff162354632217367ae7c02b", size = 696617, upload-time = "2026-11-25T05:33:53.356Z" },
++    { url = "https://files.pythonhosted.org/packages/31/8b/cb4ecbf5c126f10f3e280749101162a07c450b66a9c4d4f98c2c347d1702/mlx-0.32.5-cp314-cp314t-macosx_15_0_arm64.whl", hash = "sha256:90acbc59515cbd12d3d5be8d992b0963b3985ced03ffabe00cfe8d502961691d", size = 696618, upload-time = "2026-11-25T05:33:54.896Z" },
++    { url = "https://files.pythonhosted.org/packages/e0/81/767221962ede02652c34963326fddac7297145caacd460f24b98a7ad2185/mlx-0.32.5-cp314-cp314t-macosx_26_0_arm64.whl", hash = "sha256:fdaf3bd9fc19ce9ed057613d514077623ae3c9a2d1a12bd3eaa101ebf180871c", size = 696516, upload-time = "2026-11-25T05:33:56.193Z" },
++    { url = "https://files.pythonhosted.org/packages/12/d5/8ef4c5598d0ae3a52e3f0b301e0ec38489d24505931e8d8406fe6fd151e0/mlx-0.32.5-cp314-cp314t-macosx_27_0_arm64.whl", hash = "sha256:727ba0ea1ea3c7c564f9d92e867f7c65b5902130e9b0ece6a0e6835fbf266404", size = 696512, upload-time = "2026-11-25T05:33:57.287Z" },
++    { url = "https://files.pythonhosted.org/packages/43/d1/466a0f534d654d0b54608361a4298daea2b6a8ddedbb8ad08f861ea5e1ad/mlx-0.32.5-cp315-cp315-macosx_14_0_arm64.whl", hash = "sha256:60a68127fe8aabca3b2b3b470b4364bcf09aca7c665ea058d9175337a28e11e9", size = 676825, upload-time = "2026-11-25T05:34:03.948Z" },
++    { url = "https://files.pythonhosted.org/packages/3c/c0/3d818610a32168d692dd85475b410b0d008dc660df6ea0ff5cf220436df1/mlx-0.32.5-cp315-cp315-macosx_15_0_arm64.whl", hash = "sha256:9c2236c44ccc0e4cba97e82eba9744ef3d614800cae15687e7f3c8f9466139c9", size = 676826, upload-time = "2026-11-25T05:34:05.41Z" },
++    { url = "https://files.pythonhosted.org/packages/62/02/b6bfa4690557daf7f4d480622781ed4512ebe11766e92ed01a6929548b78/mlx-0.32.5-cp315-cp315-macosx_26_0_arm64.whl", hash = "sha256:37475d3789db7d1221cc5061d39f425e17c577cdd81c6f661cb7e1034d41808d", size = 676867, upload-time = "2026-11-25T05:34:06.839Z" },
++    { url = "https://files.pythonhosted.org/packages/8b/82/d7ea043a48b073496d8a07d357638da14b406ce4e8aa3494db990f92d3ad/mlx-0.32.5-cp315-cp315-macosx_27_0_arm64.whl", hash = "sha256:26a797f698860f7a21099650526168456bc1f812f79cd72e7f794e9444f57159", size = 676868, upload-time = "2026-11-25T05:34:08.043Z" },
++    { url = "https://files.pythonhosted.org/packages/df/09/96357d191c206e035eec4e04a0eb0288369fd8c11ab383e325a8127a2330/mlx-0.32.5-cp315-cp315t-macosx_14_0_arm64.whl", hash = "sha256:253ad3977533b512805f10fcfc310672c181a38cbe54e1aa0af09e11c676e7f9", size = 696681, upload-time = "2026-11-25T05:34:14.376Z" },
++    { url = "https://files.pythonhosted.org/packages/da/cb/70e11c1d717383407b03e9795839aa7cc4d41122983e621142d071ea975a/mlx-0.32.5-cp315-cp315t-macosx_15_0_arm64.whl", hash = "sha256:150de7eb65396cadfc7acaa7f2761e0e51ec1d813c7a3879eb344c1cc9c8dbb9", size = 696681, upload-time = "2026-11-25T05:34:15.659Z" },
++    { url = "https://files.pythonhosted.org/packages/48/25/c2a5c45f871e0319c29b7285b2b24187a18bee6a79bf7805982ebb5f379e/mlx-0.32.5-cp315-cp315t-macosx_26_0_arm64.whl", hash = "sha256:e9992d0d82cb345b51b897b9dcbf413f63f579afd6687dd5beb20fa1bb641fe9", size = 696551, upload-time = "2026-11-25T05:34:16.917Z" },
++    { url = "https://files.pythonhosted.org/packages/f0/d6/a410e41150ccb53e9374c79af16678b29361c5b5eced758d50cd788f18ed/mlx-0.32.5-cp315-cp315t-macosx_27_0_arm64.whl", hash = "sha256:f0c3931d49b3e296206b5f4f3be415464f701528b27b10dc60e4ece977437b9b", size = 696550, upload-time = "2026-11-25T05:34:18.401Z" },
++]
++
++[[package]]
++name = "mlx-audio"
++version = "0.6.10"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "anyio" },
++    { name = "certifi" },
++    { name = "filelock" },
++    { name = "fsspec" },
++    { name = "huggingface-hub" },
++    { name = "jinja2" },
++    { name = "miniaudio" },
++    { name = "mlx" },
++    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
++    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
++    { name = "requests" },
++    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
++    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
++    { name = "sentencepiece" },
++    { name = "sounddevice" },
++    { name = "tqdm" },
++    { name = "transformers", extra = ["chat-template"] },
++    { name = "urllib3" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/16/da/7032b0014509378c759f2c8f12822a209f96054d3891e1a84a10f06774c4/mlx_audio-0.6.10.tar.gz", hash = "sha256:49850392edab63a6feb28521d25845f472167c68cebdb38d62e3df93a24863e5", size = 2389828, upload-time = "2026-12-07T16:18:55.175Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/e4/1d/4e1476463304e25151fc8a9435ca8f06e0e4034d47dcfb3837756e364c82/mlx_audio-0.6.10-py3-none-any.whl", hash = "sha256:8c98f8107a513e2a7de7a8ac0ad8d580e7683c9fa9c3afe714884da365303716", size = 2871043, upload-time = "2026-12-07T16:18:53.654Z" },
++]
++
++[[package]]
++name = "mlx-metal"
++version = "0.32.5"
++source = { registry = "https://pypi.org/simple" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/82/9f/de0f97f5f59cef6335c5a22ce9f262da0f1743f70e7ab080286f5fb3bdee/mlx_metal-0.32.5-py3-none-macosx_14_0_arm64.whl", hash = "sha256:c662c3543b9c5da2cbe121269cdf099d14447a48dac2d4d3e96965df3629c787", size = 45802982, upload-time = "2026-11-25T05:32:37.177Z" },
++    { url = "https://files.pythonhosted.org/packages/28/1a/7c90ef75e831b9cc8ce01b8461d04b05ce9579318c77723131e1097ddfc6/mlx_metal-0.32.5-py3-none-macosx_15_0_arm64.whl", hash = "sha256:4d1803083d1d04092ebb0fdbc1e204bbc6c4c1ddce3732a2409b33ff3b04e26c", size = 45784509, upload-time = "2026-11-25T05:32:41.636Z" },
++    { url = "https://files.pythonhosted.org/packages/e7/a3/d8420d6f61fb704fd14be453eb1993baa01310155783c128739db3d7acd7/mlx_metal-0.32.5-py3-none-macosx_26_0_arm64.whl", hash = "sha256:b63657c86bcdce634536717b2415464da7b944ef09134cb96e90b3dc8ad043eb", size = 80318564, upload-time = "2026-11-25T05:32:47.129Z" },
++    { url = "https://files.pythonhosted.org/packages/dc/a6/e139699af937908de4d570f2ab26c04be6aa16091da814c346186514c694/mlx_metal-0.32.5-py3-none-macosx_27_0_arm64.whl", hash = "sha256:4dc95a2960b5431ceb8f6a1bd7621449c09b71c43a4b864c92dbbf7ec8e01570", size = 80312622, upload-time = "2026-11-25T05:32:53.048Z" },
++]
++
++[[package]]
++name = "mlx-vlm"
++version = "0.8.4"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "cryptography" },
++    { name = "datasets" },
++    { name = "fastapi" },
++    { name = "httpx" },
++    { name = "jinja2" },
++    { name = "llguidance" },
++    { name = "miniaudio" },
++    { name = "mlx" },
++    { name = "mlx-audio" },
++    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
++    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
++    { name = "opencv-python" },
++    { name = "pillow" },
++    { name = "python-multipart" },
++    { name = "requests" },
++    { name = "sentencepiece" },
++    { name = "starlette" },
++    { name = "tqdm" },
++    { name = "transformers" },
++    { name = "uvicorn" },
++    { name = "websockets" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/f2/1a/2d715f82ca4ac808bcf979c7da5d7efbe0c76156a89da04b15982ea195d9/mlx_vlm-0.8.4.tar.gz", hash = "sha256:b3a9d4d6f968690e3903ab320f8c0d9dd00f840a21f7ccfb884622aadf8b2eb0", size = 3246152, upload-time = "2026-12-07T16:35:51.767Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/45/0e/dec0256c4f14ad3dd09a063da7d70336a21ef2f32d10be7f68f2eba0e91c/mlx_vlm-0.8.4-py3-none-any.whl", hash = "sha256:0cd209b4917207dbbb60cfd8fb51ab5c48de3fd8410975c023f983c223acbe17", size = 4040174, upload-time = "2026-12-07T16:35:50.183Z" },
++]
++
+ [[package]]
+ name = "mpire"
+ version = "2.10.2"
+@@ -1131,10 +1457,12 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'darwin'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
+-    "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version < '3.11.5' and sys_platform == 'darwin'",
++    "python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/6a/51/63fe664f3908c97be9d2e4f1158eb633317598cfa6e1fc14af5383f17512/networkx-3.6.1.tar.gz", hash = "sha256:26b7c357accc0c8cde558ad486283728b65b6a95d85ee1cd66bafab4c8168509", size = 2517025, upload-time = "2025-12-08T17:02:39.908Z" }
+ wheels = [
+@@ -1148,10 +1476,14 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version >= '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/dc/76/3af777226b63a5e64a6b36b1ec5855c14e2b94a37096d4760e595fc43511/networkx-3.7.tar.gz", hash = "sha256:fd77a511bd90f39f3d016351345b52cf5319b813bdca01de3f755d3cca62e96a", size = 1866482, upload-time = "2026-09-21T16:45:16.974Z" }
+ wheels = [
+@@ -1165,10 +1497,13 @@ source = { editable = "." }
+ dependencies = [
+     { name = "fastapi" },
+     { name = "httpx" },
++    { name = "onnxruntime" },
++    { name = "opencv-python" },
+     { name = "pydantic" },
+     { name = "pymupdf" },
+     { name = "python-docx" },
+     { name = "python-multipart" },
++    { name = "rapidocr" },
+     { name = "requests" },
+     { name = "rss-parser" },
+     { name = "urllib3" },
+@@ -1177,20 +1512,25 @@ dependencies = [
+ 
+ [package.optional-dependencies]
+ docling = [
+-    { name = "docling", extra = ["rapidocr"] },
++    { name = "docling", extra = ["rapidocr", "vlm"] },
++    { name = "transformers" },
+ ]
+ 
+ [package.metadata]
+ requires-dist = [
+-    { name = "docling", extras = ["rapidocr"], marker = "extra == 'docling'", specifier = ">=2.130,<3" },
++    { name = "docling", extras = ["rapidocr", "vlm"], marker = "extra == 'docling'", specifier = ">=2.156.0,<3" },
+     { name = "fastapi", specifier = ">=0.115,<1" },
+     { name = "httpx", specifier = ">=0.27,<1" },
++    { name = "onnxruntime" },
++    { name = "opencv-python" },
+     { name = "pydantic", specifier = ">=2.8,<3" },
+     { name = "pymupdf", specifier = ">=1.24.11,<2" },
+     { name = "python-docx", specifier = "==1.2.0" },
+     { name = "python-multipart", specifier = ">=0.0.20,<1" },
+-    { name = "requests", specifier = "==2.32.5" },
++    { name = "rapidocr", specifier = "==3.9.2" },
++    { name = "requests", specifier = ">=2.34.2,<3" },
+     { name = "rss-parser", specifier = "==4.4.1" },
++    { name = "transformers", marker = "extra == 'docling'", specifier = ">=5.23.0,<6" },
+     { name = "urllib3", specifier = ">=2.2,<3" },
+     { name = "uvicorn", specifier = ">=0.30,<1" },
+ ]
+@@ -1203,10 +1543,12 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'darwin'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
+-    "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version < '3.11.5' and sys_platform == 'darwin'",
++    "python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/d0/ad/fed0499ce6a338d2a03ebae59cd15093910c8875328855781952abf6c2fe/numpy-2.4.6.tar.gz", hash = "sha256:f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda", size = 20735807, upload-time = "2026-05-18T23:37:14.07Z" }
+ wheels = [
+@@ -1290,10 +1632,14 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version >= '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/4e/3a/8770c288c47f0b5c2a786d3c20e79f66fd245f2d42cd232d7cd5e00e83e5/numpy-2.5.5.tar.gz", hash = "sha256:5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf", size = 20873892, upload-time = "2026-11-15T21:32:28.607Z" }
+ wheels = [
+@@ -1579,24 +1925,43 @@ wheels = [
+ ]
+ 
+ [[package]]
+-name = "opencv-python-headless"
++name = "open-clip-torch"
++version = "3.3.0"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "ftfy" },
++    { name = "huggingface-hub" },
++    { name = "regex" },
++    { name = "safetensors" },
++    { name = "timm" },
++    { name = "torch" },
++    { name = "torchvision" },
++    { name = "tqdm" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/4a/1f/2bc9795047fa2c1ad2567ef78ce6dfc9a7b763fa534acee09a94da2a5b8f/open_clip_torch-3.3.0.tar.gz", hash = "sha256:904b1a9f909df8281bb3de60ab95491cd2994a509177ea4f9d6292a84fe24d6d", size = 1503380, upload-time = "2026-02-27T00:32:46.74Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/37/b5/41c315ccd94ca332ead3e832e83eee343ab245005c3e43d9d3e75eae34eb/open_clip_torch-3.3.0-py3-none-any.whl", hash = "sha256:c549ad5ed6bfc119cc11105033c0a2b9d7a2a4afeb40a58a09aab3da1a0043ce", size = 1547268, upload-time = "2026-02-27T00:32:44.902Z" },
++]
++
++[[package]]
++name = "opencv-python"
+ version = "5.1.0.95"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/6b/51/33b8c7255f3bdd920d6238aa478faf1e2136d5a51f17d826c13902ca7195/opencv_python_headless-5.1.0.95.tar.gz", hash = "sha256:9002add14b121b9a0d64dcaff48e5cac69a7987efcf2847f7db075c2d3b9633b", size = 83423991, upload-time = "2026-11-17T18:19:14.93Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/24/a2/97d6867da049747d3cd39ddddbe31d421eec42a2f4edadd2e20d5a84b1da/opencv_python-5.1.0.95.tar.gz", hash = "sha256:3d4a901a458e9503c92610f237850cfc970c66b3f1cc94f45f2942715280ebab", size = 83412736, upload-time = "2026-11-17T18:18:58.78Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/a7/76/95bb6ecdb317bf839fc653d26055df7355b9290876ffebc0a8a68f0c8740/opencv_python_headless-5.1.0.95-cp37-abi3-macosx_15_0_arm64.whl", hash = "sha256:512f5c704eeedd0c550cf2daca42e4312f6d30bb047680f1563c661eb9ee7e82", size = 25824488, upload-time = "2026-11-17T17:40:36.008Z" },
+-    { url = "https://files.pythonhosted.org/packages/e7/ba/e4773fad5195bbb33e4acbec6710315e90b487c23d101f8b886d8341ed7c/opencv_python_headless-5.1.0.95-cp37-abi3-macosx_15_0_x86_64.whl", hash = "sha256:1193ffb8a60d0496dbac652f052791dc0f0da6a298e215c93d1d8c9dd67b89e9", size = 47012519, upload-time = "2026-11-17T17:40:59.708Z" },
+-    { url = "https://files.pythonhosted.org/packages/8c/2a/e42c34358d69a26bd5e88ba9241437c58b78876cf0d13ecc09df9042ed4f/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:58835db7491d6564e816c4fbbedffe72afa3976dc19ccd7439916ec0e534f6c2", size = 35797194, upload-time = "2026-11-17T18:17:12.136Z" },
+-    { url = "https://files.pythonhosted.org/packages/37/63/6f18cf6b25aca818c5432317f9c9db3ee87d9f03d576d1e5953910429be3/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:93cc83677f07791a9d3284bb6b9bbf7c2ffcca05aabcee239e68ca4abaf50aa1", size = 57722171, upload-time = "2026-11-17T18:17:22.507Z" },
+-    { url = "https://files.pythonhosted.org/packages/26/db/73313673e5c07eb4023c929022e6ef5f7cfd7885f7ea14019b1e1f74540a/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:11d9753e15b8b3c56e6aa765139f722ca19ff26016d43bc81035f5d122731a81", size = 40022516, upload-time = "2026-11-17T18:17:30.669Z" },
+-    { url = "https://files.pythonhosted.org/packages/c2/be/cdf44e32b580af6c0e8f237665c538e6a5a37872f865e92e08fb854d5fd9/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:7d387d4a64abe0c737440d38b5a90822f9bbcc10c8ce06a35904d6ecf7a2fb30", size = 63704594, upload-time = "2026-11-17T18:17:50.623Z" },
+-    { url = "https://files.pythonhosted.org/packages/a0/fb/2a03c688595f0c1541c31fe5a767072102f7bed82e3122e9348723c347fb/opencv_python_headless-5.1.0.95-cp37-abi3-win32.whl", hash = "sha256:3d57365e8050a968a60095fa78a108f765b094914f5ad863c45ff5cef8844069", size = 37076072, upload-time = "2026-11-17T14:37:37.864Z" },
+-    { url = "https://files.pythonhosted.org/packages/26/d1/a52c8d8e1cecf86725930170dfba1c7c1f59674ac8f131e96583aa41433d/opencv_python_headless-5.1.0.95-cp37-abi3-win_amd64.whl", hash = "sha256:2fd11ce2e88feb28869ad5762a31546ce0062e7c55c130c425ccd3918a19e4fa", size = 47789463, upload-time = "2026-11-17T14:37:33.153Z" },
+-    { url = "https://files.pythonhosted.org/packages/a5/72/0af4755ec5ea9fd7d478900405193f6e2d895383f26a31875e7fc7d22a12/opencv_python_headless-5.1.0.95-cp37-abi3-win_arm64.whl", hash = "sha256:a508c7c30815ccb5990d15427daf1397e33c850d8aab6efc3a5eaff035bebc80", size = 15631616, upload-time = "2026-11-17T14:37:27.735Z" },
++    { url = "https://files.pythonhosted.org/packages/54/9e/cf62919a706d3288f1a5d9158d5614f1c44e0c3ee978cc769f942a22a232/opencv_python-5.1.0.95-cp37-abi3-macosx_15_0_arm64.whl", hash = "sha256:0b62fb3c71086ea96369e0f47e3b11949345b2f301b88dff97c92c5118176d7b", size = 25824349, upload-time = "2026-11-17T17:40:16.287Z" },
++    { url = "https://files.pythonhosted.org/packages/f3/25/018c8ad2f404bd235d03d822b033a1e59464054bd57d164575fb0939608a/opencv_python-5.1.0.95-cp37-abi3-macosx_15_0_x86_64.whl", hash = "sha256:6438ef9bfbd15b9ff6474115d836932d24fba80f693f6b1b53b8e0a7a4b387a6", size = 47012381, upload-time = "2026-11-17T17:40:20.193Z" },
++    { url = "https://files.pythonhosted.org/packages/7a/35/1b920c87c56c6aa181b0d249ae767e6834e70dfb6d5caaa4e238a44d95e1/opencv_python-5.1.0.95-cp37-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a36fc15cb1ccf31dc2883ff9f13b214340267ff1ff4c51f198ea3d6a4a6cbdbb", size = 49914363, upload-time = "2026-11-17T18:16:25.401Z" },
++    { url = "https://files.pythonhosted.org/packages/69/b5/d55ad2e38fafe028c21639fa750ddcfdee29eaa047c3638e2e71741a6cda/opencv_python-5.1.0.95-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:63ad2b9e34c8ee4acde30fd93a162bc91f53480273f595667fedb5bb65ce6069", size = 72331896, upload-time = "2026-11-17T18:16:37.174Z" },
++    { url = "https://files.pythonhosted.org/packages/58/1a/97d26c43318bdfbc2dcef3de833c00a95c5c31c5c153c7255faa2b409c3c/opencv_python-5.1.0.95-cp37-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:4764e8da33b82ccacaf1e6601224d3d1570e97fbdb8343834415260bd5afcbd4", size = 55014603, upload-time = "2026-11-17T18:16:49.183Z" },
++    { url = "https://files.pythonhosted.org/packages/f8/a1/c7f78207d0fcc2d655b9a15598d64da14edf0808db2a86df24459d31cc56/opencv_python-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:54e3be8acbda657c51227379a657a706a4e88032ce4a070728a8d6531e7c9ffc", size = 79247133, upload-time = "2026-11-17T18:17:03.743Z" },
++    { url = "https://files.pythonhosted.org/packages/ae/f0/12cf2079221a98b7849645d2401197d35b66de6c3b4da57c9c9f2efe77fb/opencv_python-5.1.0.95-cp37-abi3-win32.whl", hash = "sha256:c752bbfd6f5e343e039dcedcdbc3832b4f75f0c4f7d1c084e446b911ad97f44a", size = 37231052, upload-time = "2026-11-17T14:37:09.52Z" },
++    { url = "https://files.pythonhosted.org/packages/b2/40/e8c3938d34f22e629a7c599482360b1cadebc22b3c5b25bbbdccded52624/opencv_python-5.1.0.95-cp37-abi3-win_amd64.whl", hash = "sha256:ab505983b1c1e21e89b5c43bf59cccc805b8aa7981f4385a17812efa63ceccb9", size = 47965460, upload-time = "2026-11-17T14:37:05.247Z" },
++    { url = "https://files.pythonhosted.org/packages/fc/a2/4f404c12cdd3d3486f65dd69572a5336bea8bab96d6e1e475b40d5374bef/opencv_python-5.1.0.95-cp37-abi3-win_arm64.whl", hash = "sha256:1c6714e81ddae43726cfd438eb8ae025585f35852e71e9e474620c2eafed71be", size = 15819422, upload-time = "2026-11-17T14:37:01.093Z" },
+ ]
+ 
+ [[package]]
+@@ -1703,6 +2068,28 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/53/d0/fb6a3def92ab15333b7755e1a5e637a9b9aa8683ed7a29b59fd14d490b38/pandas-3.1.2-cp315-cp315t-win_arm64.whl", hash = "sha256:677cb21de2defd3a4f14096e6a04280a8687bcef91a1b18338508178a78ca338", size = 10616613, upload-time = "2026-11-30T17:15:16.113Z" },
+ ]
+ 
++[[package]]
++name = "peft"
++version = "0.22.0"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "accelerate" },
++    { name = "huggingface-hub" },
++    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
++    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
++    { name = "packaging" },
++    { name = "psutil" },
++    { name = "pyyaml" },
++    { name = "safetensors" },
++    { name = "torch" },
++    { name = "tqdm" },
++    { name = "transformers" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/14/47/277ac750804eb771f8b7d3126870c01bb1270121b63e5b0a12e6e19b8fe4/peft-0.22.0.tar.gz", hash = "sha256:e7fca396b98e6c1b0b02538e45efd84875c4d0d074c29c837e372cd7c845647a", size = 1108661, upload-time = "2026-11-19T14:55:41.595Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/60/f2/107e752b64f5636ff92aed4010bad2448d9dd15d9fcf6c1c01b1075dfd76/peft-0.22.0-py3-none-any.whl", hash = "sha256:397f09710e3e1b6ad730211468839aa271732b51a50e99d4f44f2a6e8d9a9f0b", size = 886740, upload-time = "2026-11-19T14:55:39.08Z" },
++]
++
+ [[package]]
+ name = "pillow"
+ version = "12.3.0"
+@@ -1853,6 +2240,21 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/8c/c7/7bb2e321574b10df20cbde462a94e2b71d05f9bbda251ef27d104668306a/psutil-7.2.2-cp37-abi3-win_arm64.whl", hash = "sha256:8c233660f575a5a89e6d4cb65d9f938126312bca76d8fe087b947b3a1aaac9ee", size = 134617, upload-time = "2026-01-28T18:15:36.514Z" },
+ ]
+ 
++[[package]]
++name = "pyarrow"
++version = "26.0.1"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/bc/5e/9cb2a56d5e293aab4e2fbecc5b0620d93227d66b8d5a63c554c31e1f80fe/pyarrow-26.0.1.tar.gz", hash = "sha256:93affcbd8a343e98dc19e9ec8fe17271ebf8fe98102d8b7454175074409f8b72", size = 1237985, upload-time = "2026-11-03T10:54:17.563Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/fd/aa/459f3f5adebf6427a8bf1e976168f55793a3732ec1c6c6fe9e05a060b63b/pyarrow-26.0.1-cp311-cp311-macosx_12_0_arm64.whl", hash = "sha256:9a62748f6b1f9f438706f0307acbb26e6a15010ea58f202c9d2725bc6eac0871", size = 37327168, upload-time = "2026-11-03T09:54:01.046Z" },
++    { url = "https://files.pythonhosted.org/packages/61/81/dc5814d61f8c956363e81bcaba61b4712a5d227324d40c766b3858160711/pyarrow-26.0.1-cp312-cp312-macosx_12_0_arm64.whl", hash = "sha256:217497a51fd41abb74502ba2f4900872e0944c226945c02ee8a1cb4f81df3392", size = 37290209, upload-time = "2026-11-03T10:49:25.185Z" },
++    { url = "https://files.pythonhosted.org/packages/15/b8/c31c51fbe7df901817d88c73eeec25079d0da5f7c7b67fc0bf071f6a2df5/pyarrow-26.0.1-cp313-cp313-macosx_12_0_arm64.whl", hash = "sha256:4cb739ccb87292c673e1f69819b68432a73bb8bb456e8599641bba9183a8a1dd", size = 37292947, upload-time = "2026-11-03T10:50:12.333Z" },
++    { url = "https://files.pythonhosted.org/packages/de/48/999f6e30323e2e95a4439180b62f6308023970e4a37d31497080ea2a1a78/pyarrow-26.0.1-cp314-cp314-macosx_12_0_arm64.whl", hash = "sha256:15435b595c14583f6ac8495c3ef89ac3fed6bc94f168467bfd3b6ba53ad3a643", size = 37334639, upload-time = "2026-11-03T10:50:59.462Z" },
++    { url = "https://files.pythonhosted.org/packages/db/46/b97f117adb46f93620aa94bf13747a81ccc5e099be534cc195c94b281ba7/pyarrow-26.0.1-cp314-cp314t-macosx_12_0_arm64.whl", hash = "sha256:ec196b35270263eda71fc3f43bd31a89b778c6787f19872df5abb9d4264057ff", size = 37452099, upload-time = "2026-11-03T10:51:42.419Z" },
++    { url = "https://files.pythonhosted.org/packages/77/09/4e9461479930e3f4367cc0b4f4356d4444a23be9cb350272b159cd0c7fa9/pyarrow-26.0.1-cp315-cp315-macosx_12_0_arm64.whl", hash = "sha256:2c118754a0abe0bf20ef17432f95534ebb0ded37a48b6e8690cdd02625a86d97", size = 37329458, upload-time = "2026-11-03T10:52:41.622Z" },
++    { url = "https://files.pythonhosted.org/packages/41/0f/86747650c8218bcea7443884e7c8ba9d3fe9a13fb5a4be99acdd5c2b9144/pyarrow-26.0.1-cp315-cp315t-macosx_12_0_arm64.whl", hash = "sha256:12dc85cec96aa62d429d7c43749c072e9330c373b67d6ee458edeef444c8941f", size = 37445268, upload-time = "2026-11-03T10:53:25.531Z" },
++]
++
+ [[package]]
+ name = "pyclipper"
+ version = "1.4.0"
+@@ -1890,6 +2292,15 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/18/59/81050abdc9e5b90ffc2c765738c5e40e9abd8e44864aaa737b600f16c562/pyclipper-1.4.0-pp311-pypy311_pp73-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:98b2a40f98e1fc1b29e8a6094072e7e0c7dfe901e573bf6cfc6eb7ce84a7ae87", size = 126495, upload-time = "2025-12-01T13:15:33.743Z" },
+ ]
+ 
++[[package]]
++name = "pycparser"
++version = "3.12"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/cb/27/eeb9f307bf07060f3d9f9aa0fb8c15b01bdfded0a941e4b2719c7f94cacd/pycparser-3.12.tar.gz", hash = "sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6", size = 158785, upload-time = "2026-10-22T13:40:03.56Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl", hash = "sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e", size = 62600, upload-time = "2026-10-22T13:40:02.021Z" },
++]
++
+ [[package]]
+ name = "pydantic"
+ version = "2.14.4"
+@@ -2289,16 +2700,32 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/0d/22/468d36762a0c650cf2295052998eb1d419053335ea9ff48a043f5ae4d578/pyyaml-6.0.4-cp315-cp315t-win_arm64.whl", hash = "sha256:d276f23e2371deb5ee68dd252cc9c2402b806b54d8d2cc7efbb6c34c3a78d886", size = 156942, upload-time = "2026-11-20T23:37:03.209Z" },
+ ]
+ 
++[[package]]
++name = "qwen-vl-utils"
++version = "0.0.14"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
++    { name = "av", version = "19.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
++    { name = "packaging" },
++    { name = "pillow" },
++    { name = "requests" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/b6/b1/ad4fc2260a3badd278b38d642f3b987412f1f6682f0ef2b31b0572d5caa8/qwen_vl_utils-0.0.14.tar.gz", hash = "sha256:9c7cad5ae803b3a10f8bb7194deb12aeacdd032f92f4224e880c73587a7346ad", size = 8453, upload-time = "2025-09-23T09:38:57.532Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/c4/43/80f67e0336cb2fc725f8e06f7fe35c1d0fe946f4d2b8b2175e797e07349e/qwen_vl_utils-0.0.14-py3-none-any.whl", hash = "sha256:5e28657bfd031e56bd447c5901b58ddfc3835285ed100f4c56580e0ade054e96", size = 8120, upload-time = "2025-09-23T09:38:56.297Z" },
++]
++
+ [[package]]
+ name = "rapidocr"
+-version = "3.10.0"
++version = "3.9.2"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "colorlog" },
+     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+     { name = "omegaconf" },
+-    { name = "opencv-python-headless" },
++    { name = "opencv-python" },
+     { name = "pillow" },
+     { name = "pyclipper" },
+     { name = "pyyaml" },
+@@ -2308,7 +2735,7 @@ dependencies = [
+     { name = "tqdm" },
+ ]
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/59/07/203065283bba0c5e9c10af3602dc25ab3e59ee54dc2d1d22c8faeabf5ed8/rapidocr-3.10.0-py3-none-any.whl", hash = "sha256:2fc34e26cd0f48514804a94f8832283039c7334076bff60768b1fed9ad068050", size = 27288134, upload-time = "2026-10-08T15:07:45.98Z" },
++    { url = "https://files.pythonhosted.org/packages/55/ed/0ee9b9281986974be9d2406ae0134c8d7c91d2fc613f16ffda9701eeda6f/rapidocr-3.9.2-py3-none-any.whl", hash = "sha256:04d6b8d151f823d930bd91910555f57bea897c0c44fa6794267b94cf9c1ef9a0", size = 27275208, upload-time = "2026-07-21T10:59:01.599Z" },
+ ]
+ 
+ [[package]]
+@@ -2448,7 +2875,7 @@ wheels = [
+ 
+ [[package]]
+ name = "requests"
+-version = "2.32.5"
++version = "2.34.2"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "certifi" },
+@@ -2456,9 +2883,9 @@ dependencies = [
+     { name = "idna" },
+     { name = "urllib3" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/c9/74/b3ff8e6c8446842c3f5c837e9c3dfcfe2018ea6ecef224c710c85ef728f4/requests-2.32.5.tar.gz", hash = "sha256:dbba0bac56e100853db0ea71b82b4dfd5fe2bf6d3754a8893c3af500cec7d7cf", size = 134517, upload-time = "2025-08-18T20:46:02.573Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/1e/db/4254e3eabe8020b458f1a747140d32277ec7a271daf1d235b70dc0b4e6e3/requests-2.32.5-py3-none-any.whl", hash = "sha256:2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6", size = 64738, upload-time = "2025-08-18T20:46:00.542Z" },
++    { url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", hash = "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0", size = 73075, upload-time = "2026-05-14T19:25:26.443Z" },
+ ]
+ 
+ [[package]]
+@@ -2677,10 +3104,12 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'darwin'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
+-    "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version < '3.11.5' and sys_platform == 'darwin'",
++    "python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ dependencies = [
+     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" } },
+@@ -2756,10 +3185,14 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version >= '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ dependencies = [
+     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" } },
+@@ -2841,6 +3274,21 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/f8/95/12d226ee4d207cb1f77a216baa7e1a8bae2639733c140abe8d0316d23a18/semchunk-3.2.5-py3-none-any.whl", hash = "sha256:fd09cc5f380bd010b8ca773bd81893f7eaf11d37dd8362a83d46cedaf5dae076", size = 13048, upload-time = "2025-10-28T02:12:36.724Z" },
+ ]
+ 
++[[package]]
++name = "sentencepiece"
++version = "0.2.3"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/54/83/0664683546ffca8e36653d39d6217c361d931953f40ce28210b56927a9b6/sentencepiece-0.2.3.tar.gz", hash = "sha256:21618ad31f0453a1ebf5ec58defed99758d54af0b670546ecac639ddd8b86fbd", size = 3751846, upload-time = "2026-11-05T05:38:22.108Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/37/fa/02579970d01a0e92619967c7c2401839e3f3806fb1852d3bb8ae0e7013c2/sentencepiece-0.2.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:6b94ccd8554338970e1d73959a7e3ed4d110a60dab95d459990b30a508fa0998", size = 1426225, upload-time = "2026-11-05T05:35:44.624Z" },
++    { url = "https://files.pythonhosted.org/packages/f8/a9/8dbb891f51a80f1f47afa3d5336b165e269c4fa87f47b7fba6fc34a4a6a0/sentencepiece-0.2.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:9b39b16b889c9d3be4f00f1a0a4283ee81ad8af745d48023e5ab18c724019c08", size = 1426879, upload-time = "2026-11-05T05:36:08.906Z" },
++    { url = "https://files.pythonhosted.org/packages/4e/86/7ccc32fa2059e6d9217e31fe6d502dcb24a5760013f850292f59b85dc115/sentencepiece-0.2.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:80fe42d6ecd3860ee43327de31687f222af8e93f7d66e248d241cf9a0466eb73", size = 1426935, upload-time = "2026-11-05T05:36:31.447Z" },
++    { url = "https://files.pythonhosted.org/packages/a7/5b/267e83f3990d0ef941141cb1bb9d0ed4c595623bb07ee5d78ee78aa05ee4/sentencepiece-0.2.3-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:ba4dfdbb2972e42d01ad32fe03788717e94d92830f981b7895835e65bfe92b2c", size = 1428246, upload-time = "2026-11-05T05:37:00.418Z" },
++    { url = "https://files.pythonhosted.org/packages/8a/40/e55b496924e55f954d4ae4988785728ec514d543cbf650be0eb4eaf076b3/sentencepiece-0.2.3-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:5ea5e9c9b40bb7e9ff64151071ab04365890da2e1edaa1d7e1a131ffdb735509", size = 1443058, upload-time = "2026-11-05T05:37:25.666Z" },
++    { url = "https://files.pythonhosted.org/packages/c7/f8/02dc219a545896743edbb0bc60dd7e48fbb1cc96d9299a870b5fca0014ea/sentencepiece-0.2.3-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:0ef20da5e56faff98bfcd1eb78c9abedc10253035051ab34e0c4be22734390ef", size = 1428565, upload-time = "2026-11-05T05:37:47.676Z" },
++    { url = "https://files.pythonhosted.org/packages/ee/7d/c39a28a48d7545b0dc4ef4cf46d15dc408c49f44c8ad7b27e3fc9abed756/sentencepiece-0.2.3-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:2b79f0bbd03ca46ae117595c830eef17bc31a00c566f3b7be3b5f03d51efda3a", size = 1443110, upload-time = "2026-11-05T05:38:05.342Z" },
++]
++
+ [[package]]
+ name = "setuptools"
+ version = "84.2.1"
+@@ -2943,6 +3391,19 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
+ ]
+ 
++[[package]]
++name = "sounddevice"
++version = "0.5.6"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "cffi" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/ec/db/0c890e2d9aab9ba284021efc02e1d3aebfecab1b611762d7434602209bcf/sounddevice-0.5.6.tar.gz", hash = "sha256:8ec9fbfde2e32f020b167e348f3ab3bac6625a5f15af524d790108ac7147a410", size = 1120094, upload-time = "2026-08-17T07:55:05.048Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/72/1f/62eef605172bddc1017508469a12f75bc7c4194ece35c734f822795f53b1/sounddevice-0.5.6-py3-none-any.whl", hash = "sha256:de099612311ad81e55d31ccbd83f43ea6bf4d87b48f9b6ea55a1fbcde0eee4e0", size = 32793, upload-time = "2026-08-17T07:54:57.507Z" },
++    { url = "https://files.pythonhosted.org/packages/b6/84/85e719d49cf98b2f406d9ac9c338892286c4448eb42ef0b2625ccf159616/sounddevice-0.5.6-py3-none-macosx_10_6_x86_64.macosx_10_6_universal2.whl", hash = "sha256:e3aef00ad8b1d1740eb66d9a7671eab88a4d2b8fa4ab33498d742e63b65c309c", size = 1009647, upload-time = "2026-08-17T07:54:58.814Z" },
++]
++
+ [[package]]
+ name = "soupsieve"
+ version = "2.10"
+@@ -2950,7 +3411,8 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version < '3.11.5' and sys_platform == 'win32'",
+     "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
+-    "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version < '3.11.5' and sys_platform == 'darwin'",
++    "python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/71/c3/1b817965ac12dc002d7c9cd7dfffdd7d4fbf9b45763ef2ffe7b86ee94670/soupsieve-2.10.tar.gz", hash = "sha256:49e9380d7d2905463583bafe285e818c7366a9ed7b3aee221c1ac79c905d8bc0", size = 124337, upload-time = "2026-09-24T02:36:35.048Z" }
+ wheels = [
+@@ -2964,13 +3426,18 @@ source = { registry = "https://pypi.org/simple" }
+ resolution-markers = [
+     "python_full_version >= '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'darwin'",
++    "python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
+     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin'",
++    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
+     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
+-    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'darwin'",
++    "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/0c/68/ea74670eae744f7da505778c4e555dbd7b59bf4458342f56fded9fac09f0/soupsieve-4.1.4.tar.gz", hash = "sha256:9f12cb9fabef3bbde8eea07539412512960fe2320d67834b3c5be71d9aea522f", size = 189763, upload-time = "2026-12-01T16:02:51.365Z" }
+ wheels = [
+@@ -3011,6 +3478,22 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/99/55/db07de81b5c630da5cbf5c7df646580ca26dfaefa593667fc6f2fe016d2e/tabulate-0.10.0-py3-none-any.whl", hash = "sha256:f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3", size = 39814, upload-time = "2026-03-04T18:55:31.284Z" },
+ ]
+ 
++[[package]]
++name = "timm"
++version = "1.0.31"
++source = { registry = "https://pypi.org/simple" }
++dependencies = [
++    { name = "huggingface-hub" },
++    { name = "pyyaml" },
++    { name = "safetensors" },
++    { name = "torch" },
++    { name = "torchvision" },
++]
++sdist = { url = "https://files.pythonhosted.org/packages/d8/f0/ef613e01647ba8e39d073df11bfe157ea16d0280a9b4a973f1caf0601856/timm-1.0.31.tar.gz", hash = "sha256:baa0b333339c46d3d6d4965d99b69f5053afed71210e8f433d7ea5ee6a18f0ec", size = 2737241, upload-time = "2026-11-03T19:24:56.491Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/aa/bb/b909b8f0517a8fa00ffb3a9a0ddb20da9dbe3554eb68dfc3c9a2db99db76/timm-1.0.31-py3-none-any.whl", hash = "sha256:5bd50f7d0fe6d09bf9285ac2523234a1b7e6bf075c0be3e7aed09139fcb617c7", size = 2798714, upload-time = "2026-11-03T19:24:54.508Z" },
++]
++
+ [[package]]
+ name = "tokenizers"
+ version = "0.23.3"
+@@ -3147,6 +3630,11 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/1c/45/8aa25aeec09086bfd5fa094b91917ff52025c55907363fc94022eac4a0df/transformers-5.24.1-py3-none-any.whl", hash = "sha256:505b39d3e45a3715f3acb81b858eb245ce1a462373b7f99e26f0dcd41ed4cd0f", size = 13556588, upload-time = "2026-11-24T16:11:43.459Z" },
+ ]
+ 
++[package.optional-dependencies]
++chat-template = [
++    { name = "jinja2" },
++]
++
+ [[package]]
+ name = "tree-sitter"
+ version = "0.26.1"
+@@ -3332,6 +3820,42 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/d2/05/3f8e143f2180eb21ed5e28b3c319143960c797c68852744c4d9116480928/uvicorn-0.55.0-py3-none-any.whl", hash = "sha256:bee604c5af6e15fb0584913c632b222c09db1048c26fc05053203207c4b9e37d", size = 87457, upload-time = "2026-11-28T13:03:49.635Z" },
+ ]
+ 
++[[package]]
++name = "wcwidth"
++version = "0.9.6"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/26/a7/47de4acf6d05145685a9c8ac9de666af935a1cf491197e8add76d4c4f21d/wcwidth-0.9.6.tar.gz", hash = "sha256:17ed780897b9dcc95eb71324425b2bc0500a6f4d4f2461db6ac4fd212daa3f3c", size = 1029157, upload-time = "2026-12-03T15:41:31.089Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/87/e4/7ae068d2f79d9a9251f1dda5e830aa337a233f80b66fe21f971ca0475e82/wcwidth-0.9.6-cp310-abi3-macosx_10_9_x86_64.whl", hash = "sha256:282021de86c9a0df4e256368e23fb3051e125a796e3e1c23a127a0f7facfe08c", size = 636404, upload-time = "2026-12-03T15:40:49.21Z" },
++    { url = "https://files.pythonhosted.org/packages/68/30/899d780b74db3c81ab3ccf0d9b33e9c0ece66d44ef339d57522a27e73d97/wcwidth-0.9.6-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:588d1eca0332b5032ac36d659a429f6a0ed37e30a9160101d08352568d9f7349", size = 643260, upload-time = "2026-12-03T15:40:50.778Z" },
++    { url = "https://files.pythonhosted.org/packages/5e/6b/2b958541fe586272ce88fcce208b05403746a3df57a9ed93cbb07f83bf9c/wcwidth-0.9.6-cp310-abi3-manylinux1_i686.manylinux2014_i686.manylinux_2_17_i686.manylinux_2_5_i686.whl", hash = "sha256:8851572a108e44d248e2b5c20d071c450056e66170398fac7b129284b30cb13a", size = 819166, upload-time = "2026-12-03T15:40:52.165Z" },
++    { url = "https://files.pythonhosted.org/packages/d0/6d/a603120be0b156ad124850be49c4f6aab6a930b400b75fa2ee2e766a5b04/wcwidth-0.9.6-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8250f11f3f4bf48fe4bacb076ebea90ccf68bd01e95fc93bf2899e28536f9d56", size = 830282, upload-time = "2026-12-03T15:40:53.443Z" },
++    { url = "https://files.pythonhosted.org/packages/b8/5e/bdc1d849bea14c735c8a9f467c7b807e6618b63a7dba2e90bee43a122492/wcwidth-0.9.6-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d71521ccee1bf117a6cc7d1fed8c8d926e908e5b8cda9bc6f84fef386be7233b", size = 827267, upload-time = "2026-12-03T15:40:55.094Z" },
++    { url = "https://files.pythonhosted.org/packages/47/dd/c7de87459dac47fc536abac2c57f16a4150095c62fc2772b503e20b72c46/wcwidth-0.9.6-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:e9dd836195f96d88671ca00e6ae1df2023c86017210bf6357daebd3ce7f2ebdc", size = 837971, upload-time = "2026-12-03T15:40:56.727Z" },
++    { url = "https://files.pythonhosted.org/packages/4b/4e/5d3043433bfd8e60f61afc48d1d2929f06a43579f662ec2ecbddb5c5f1fb/wcwidth-0.9.6-cp310-abi3-musllinux_1_2_i686.whl", hash = "sha256:31c16847c5eac31d5d3a50236b01a34a4844173cc32d135733306ec8c832c431", size = 833843, upload-time = "2026-12-03T15:40:58.145Z" },
++    { url = "https://files.pythonhosted.org/packages/36/3f/41be4b96de42e7a289249f8b5746480ab751509b71470c72bca08045dcd2/wcwidth-0.9.6-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:eab8b5b9a702918a4ecfc9461005020a6fc358df583c4be25fb198455624bd65", size = 838922, upload-time = "2026-12-03T15:40:59.529Z" },
++    { url = "https://files.pythonhosted.org/packages/3f/1e/8bb63bfe6260551521d22eca6a9e0e01a5949db19b1c6b59d7201118e795/wcwidth-0.9.6-cp310-abi3-win32.whl", hash = "sha256:184a2d155a4d4a3a751a4313f238fbcade384f8dac318ed3a10ddd8cef65e1de", size = 616302, upload-time = "2026-12-03T15:41:00.923Z" },
++    { url = "https://files.pythonhosted.org/packages/79/81/c60d05fc0430850c8d0c775aca04aec293c021ab072f7261337a64eeff8b/wcwidth-0.9.6-cp310-abi3-win_amd64.whl", hash = "sha256:b5ed974aa361ba250d70d00aa03d6d5ba3badfb3c966c9243cc10c3ef7e0621d", size = 620547, upload-time = "2026-12-03T15:41:02.412Z" },
++    { url = "https://files.pythonhosted.org/packages/e2/3c/438c52131a7c6cd12d5e6491d1984d71376a3fa479e57c8bf63fa43b581a/wcwidth-0.9.6-cp310-abi3-win_arm64.whl", hash = "sha256:651cfec43b0d5ac47a27df78223a669769339e50c2c65611c0372ead38d683d7", size = 620513, upload-time = "2026-12-03T15:41:03.968Z" },
++    { url = "https://files.pythonhosted.org/packages/d2/1f/a291f18ddab2e30f1a876ad1c99ae5b62875dda4d1819bcf3007bf565b02/wcwidth-0.9.6-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:ecc548b03f4746bc1d9a58e2f2905a8a2f466a1de3750dac49038edf8a5387cd", size = 637937, upload-time = "2026-12-03T15:41:05.511Z" },
++    { url = "https://files.pythonhosted.org/packages/de/d5/f97f9301a1e7dcb8721fee12c48f1db7bae0625168878bf9dfb13e94b243/wcwidth-0.9.6-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:953708dc8962586891e3215843b153d2dd48d7ff661a6c87c3d0a937a9d4793e", size = 644087, upload-time = "2026-12-03T15:41:07.025Z" },
++    { url = "https://files.pythonhosted.org/packages/a5/ff/b3aacb7efc4e61d214e41e68cf196261f7bb6339035b06ec4a0843bffc19/wcwidth-0.9.6-cp314-cp314t-manylinux1_i686.manylinux2014_i686.manylinux_2_17_i686.manylinux_2_5_i686.whl", hash = "sha256:a848982eaa43024f13ca2a44f63cf9d56df272ebdebd4b70ac1214a7bcd47434", size = 835802, upload-time = "2026-12-03T15:41:08.295Z" },
++    { url = "https://files.pythonhosted.org/packages/20/08/2f72e5d9147bcf368f675be3ea7e366e5b751eaff775b8a446a69154d1e0/wcwidth-0.9.6-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:f5abf60c3663c16585af59769d54413db6325e74e5bce43708c99cf61e4c85fc", size = 847941, upload-time = "2026-12-03T15:41:09.738Z" },
++    { url = "https://files.pythonhosted.org/packages/3f/db/c9ec44cfd7256c02a83f66b89f5cbb88aea51243bdfed2dcb017bd9e5568/wcwidth-0.9.6-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6f7d5697e8bf788c3f1a319ba702d2ed4d954c8c070a5249086e7d54399b4a21", size = 844760, upload-time = "2026-12-03T15:41:11.263Z" },
++    { url = "https://files.pythonhosted.org/packages/70/6c/5384eb850623a00d310cc4704cc8cae2add609da6f85eccc879218c15dd7/wcwidth-0.9.6-cp314-cp314t-win32.whl", hash = "sha256:75c7699f57541e954bf497fbaa81207c733e0c765f5b66c98b304b11ecc5bcd0", size = 620549, upload-time = "2026-12-03T15:41:12.855Z" },
++    { url = "https://files.pythonhosted.org/packages/90/d5/ff35b99758d43ccd3436c315907947b34d1e772c2a7ca8d853f67425e3b0/wcwidth-0.9.6-cp314-cp314t-win_amd64.whl", hash = "sha256:eb5cc04dfb8aaa825148fbad9c1641bc0ab839a9bd451c7c7c4c680a58f68915", size = 626586, upload-time = "2026-12-03T15:41:14.305Z" },
++    { url = "https://files.pythonhosted.org/packages/11/91/6a56fa416474e1883c718e95703c48b1633b7057781c02fa5cd6bc20bbd0/wcwidth-0.9.6-cp314-cp314t-win_arm64.whl", hash = "sha256:12b8f1ff92432e94c5089c3a612eaaa1d1637be20409935b1ca19903cccab998", size = 625006, upload-time = "2026-12-03T15:41:15.82Z" },
++    { url = "https://files.pythonhosted.org/packages/7e/d1/769512108a3d97785912d22e6c0c82c0d608196f34458bed4b1f63a3d088/wcwidth-0.9.6-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:e673703e345d569ba3eca824db26387ce8d5ffeabc86fb702cbf1f508cb79242", size = 638008, upload-time = "2026-12-03T15:41:17.372Z" },
++    { url = "https://files.pythonhosted.org/packages/1f/9d/16c015f8f6e60f88272808b715f4a5523ab1ff827e81cfc5a28b37e754e2/wcwidth-0.9.6-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:fa1f2b5e307ddaa6ca2aa2d8ecc035a1770cc7ce50589a27f7eba007748498e2", size = 644252, upload-time = "2026-12-03T15:41:18.816Z" },
++    { url = "https://files.pythonhosted.org/packages/d0/ae/fbd8ac47e12bb059e70ab0f98d160205e54e08b6cefc21f6603705d2e64a/wcwidth-0.9.6-cp315-cp315t-manylinux1_i686.manylinux2014_i686.manylinux_2_17_i686.manylinux_2_5_i686.whl", hash = "sha256:170328b904118978fcd41503e8d6336db448b23af31805a5d4e9d4c34cb91951", size = 837083, upload-time = "2026-12-03T15:41:20.408Z" },
++    { url = "https://files.pythonhosted.org/packages/50/73/66879dbffa2853e7a6cb908545c41b87dc5de2dcc97af390fe03f1fc0872/wcwidth-0.9.6-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d4493dd567eb04b8475cd61c8ec0bbc1594de859250d5f1a5aae5bb4f19d0d89", size = 847374, upload-time = "2026-12-03T15:41:21.927Z" },
++    { url = "https://files.pythonhosted.org/packages/9d/9a/55f473d49b3363de68333c2914e3da60621f5026e54cf77f01ebfef2b58f/wcwidth-0.9.6-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:989db87979f31b8939a22e7cc97a2a6c022e1fd337edaf434503e0418459e37f", size = 846381, upload-time = "2026-12-03T15:41:24.009Z" },
++    { url = "https://files.pythonhosted.org/packages/25/66/d1293dbc943e6abc27fcebba2c599943f6fdc0fa097cba5dc97c3bc21873/wcwidth-0.9.6-cp315-cp315t-win32.whl", hash = "sha256:c5e4449bd63103afe44692665091b286ad9527a49d29d0cf83804c44135de22f", size = 620547, upload-time = "2026-12-03T15:41:25.349Z" },
++    { url = "https://files.pythonhosted.org/packages/76/51/24f5c0587fcf736826a8cfc2a9f0e419d55a5aee647e1f2e7316f18bf04c/wcwidth-0.9.6-cp315-cp315t-win_amd64.whl", hash = "sha256:ace2d1ec80464ae5bd0e4413da13e2abc8ed170dbc0fc1c08455bfc6be12d6e4", size = 626592, upload-time = "2026-12-03T15:41:26.738Z" },
++    { url = "https://files.pythonhosted.org/packages/30/66/0ce6bba4510e5306ebcef710bfa1d2a47064edd54c3ebf215f83ba0a5a7f/wcwidth-0.9.6-cp315-cp315t-win_arm64.whl", hash = "sha256:0b5a38cef327b072e608a27f2bbe6a5110c3ebe5e9afc353122dc8129d788b93", size = 625207, upload-time = "2026-12-03T15:41:28.293Z" },
++    { url = "https://files.pythonhosted.org/packages/d0/fa/11b9b721d6e4026b4552b5f344e1c115b08684bfb42824d790c060434799/wcwidth-0.9.6-py3-none-any.whl", hash = "sha256:a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c", size = 329650, upload-time = "2026-12-03T15:41:29.774Z" },
++]
++
+ [[package]]
+ name = "websockets"
+ version = "16.1.1"
+@@ -3448,3 +3972,32 @@ sdist = { url = "https://files.pythonhosted.org/packages/98/bb/9756e227d7e4c42e1
+ wheels = [
+     { url = "https://files.pythonhosted.org/packages/2e/f4/5dc2f6d0c555fe6552af35395fb94bc71bcd9b2e9b833e2675a32aed3294/xmltodict-1.0.6-py3-none-any.whl", hash = "sha256:5f589176a225584a0f8332ccf58af15d6188339ab1b8700e49ec7b08ba34c29e", size = 14917, upload-time = "2026-12-04T17:00:01.813Z" },
+ ]
++
++[[package]]
++name = "xxhash"
++version = "4.1.0"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/c9/b5/3d11d3830ace56d67ea83136c24385c3b07da5a9bc62b73b0b94ac096da3/xxhash-4.1.0.tar.gz", hash = "sha256:c9b288e4c1f5dae54417bc8a05e6f6daf505783d916b4783f4dd2f2e7d5db486", size = 114122, upload-time = "2026-11-09T13:47:33.276Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/5c/1d/112856c31d49a814854f19b3ecf8d81196a5b2d0c8cccbbe5a0cfe571e86/xxhash-4.1.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:796b8e5212ba90ebc8afac5ae3615502acd0d65363730cccd1d629b0fe7e87f6", size = 36825, upload-time = "2026-11-09T13:46:48.399Z" },
++    { url = "https://files.pythonhosted.org/packages/fb/f8/80abe5afa45bea5f5a5c310d3084c7f3cf298e19a56f86046d3a3641beab/xxhash-4.1.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:163e47667ae6449ddbcb58aff4b9a32e937473cdca927fe74e0685919b226d88", size = 36867, upload-time = "2026-11-09T13:46:49.816Z" },
++    { url = "https://files.pythonhosted.org/packages/25/81/628edafaf44feda1433563119da19bca5fab90590f82118b1affb85cdd76/xxhash-4.1.0-cp312-cp312-pyemscripten_2024_0_wasm32.whl", hash = "sha256:5a46ad49e39949f7036b59b63a76ecf699cbc883f68c709c215a409845e293c5", size = 21029, upload-time = "2026-11-09T13:46:54.183Z" },
++    { url = "https://files.pythonhosted.org/packages/10/c7/18f629492c3bd16e690e99a359368bac67da38d1681ee29396adee3d0174/xxhash-4.1.0-cp313-cp313-ios_13_0_arm64_iphoneos.whl", hash = "sha256:2e9038ffd3d88d114d0fb4f624723b7711dbc7971933f2a5548ccc27188312d6", size = 35447, upload-time = "2026-11-09T13:46:54.544Z" },
++    { url = "https://files.pythonhosted.org/packages/9f/57/5ab752c958d55596724484f7ceca9c998805627343265b027a5fb023b402/xxhash-4.1.0-cp313-cp313-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:de100c9c1d75fc1304d9fd56553b3c277129921c460c3986a20f66780db6ad7d", size = 36313, upload-time = "2026-11-09T13:46:55.909Z" },
++    { url = "https://files.pythonhosted.org/packages/5a/7d/1d7779bdf72dbb5178d4237f9f8dd26cc47013738013f20a1270ca6ee4a4/xxhash-4.1.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:01b051e221fface8991b545aea1ef6172cbfe4a1e15f631995d6f7f695377419", size = 36569, upload-time = "2026-11-09T13:46:55.183Z" },
++    { url = "https://files.pythonhosted.org/packages/03/c1/c5b8e551938a6163dc81005d500c040a596ec52338d5e4898ab7b84c61f1/xxhash-4.1.0-cp313-cp313-pyemscripten_2025_0_wasm32.whl", hash = "sha256:ffec5e9139b972051065cb58a3e74914d8a7f70c3bc9c23e03909df22c88dc30", size = 20825, upload-time = "2026-11-09T13:47:04.033Z" },
++    { url = "https://files.pythonhosted.org/packages/a3/b8/bfb52482bd68f7d446d253b38ea51570b5d0810524157e00fcc4f64152cf/xxhash-4.1.0-cp314-cp314-ios_13_0_arm64_iphoneos.whl", hash = "sha256:007b639130c0c9c6b3b7b8e1862470f14a30645d4436f96bf8c666958001ceb8", size = 35528, upload-time = "2026-11-09T13:47:00.489Z" },
++    { url = "https://files.pythonhosted.org/packages/41/74/677ff6135935ded0174a98420591409729f9e76609bc8eaa879b8fc4802f/xxhash-4.1.0-cp314-cp314-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:a6f8fe95356c58ade81796bff67e84d7be8d26bbfe1f489c0d383c3cb67331ef", size = 36396, upload-time = "2026-11-09T13:47:05.215Z" },
++    { url = "https://files.pythonhosted.org/packages/1f/b5/de47ee6cbf015f386398b7f74105813d20d316d11247b9b0d6cea50eee3b/xxhash-4.1.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:ebe8d35912ce55e0f36532dd36afff76b7893b92bb127916b870094d97cc2d0f", size = 36639, upload-time = "2026-11-09T13:47:01.444Z" },
++    { url = "https://files.pythonhosted.org/packages/ab/3d/7ec8dbc646d15c02feffd089e00234d5764aed7aafe53ff7008b9f598a98/xxhash-4.1.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl", hash = "sha256:eb2a048fad81ab55ef3e835b8440a73bb7b8b709140a1e9fe77091863b2172c5", size = 20869, upload-time = "2026-11-09T13:47:09.186Z" },
++    { url = "https://files.pythonhosted.org/packages/a7/6b/b47503cf3f0401079e4aafc22f9677ac62c5d15e514a536c37dd5294f393/xxhash-4.1.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:512355fcd7bb8744f9ff42e7579551a795b9b3f7df31368a8e16dd612da3d809", size = 37002, upload-time = "2026-11-09T13:47:06.46Z" },
++    { url = "https://files.pythonhosted.org/packages/20/34/aa7ab9e3cc614076ddca0632c41590eca3122b1b3edb7abc6cd0d818fc91/xxhash-4.1.0-cp315-cp315-ios_13_0_arm64_iphoneos.whl", hash = "sha256:1b2897b8e2accf954c3123d6a69e03a758b70dd6f2ebeecc2a0daf443c0c3308", size = 35578, upload-time = "2026-11-09T13:47:16.928Z" },
++    { url = "https://files.pythonhosted.org/packages/15/01/2d9db868faca1874bd13d073d66f38fc4385085bd66b5bfd6b9f594b9848/xxhash-4.1.0-cp315-cp315-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:4a2611c7738fa43c93b09f04cbfc8eebb6e7317d119f546797260ef76e6a1f5b", size = 36431, upload-time = "2026-11-09T13:48:53.562Z" },
++    { url = "https://files.pythonhosted.org/packages/23/79/7d6f7fdea86f5e1480d2217f7f432364047e64edaa5f1ee7959aec7894f8/xxhash-4.1.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:7b7697196589756bc07929d8e9259aa9fb7f4ece43ca013b1fddadae695d4d53", size = 36650, upload-time = "2026-11-09T13:47:17.717Z" },
++    { url = "https://files.pythonhosted.org/packages/3e/09/458dd70cae2d63fa785edc92668719fb3e2ccb8ee1c5cce38192ca9ed8fb/xxhash-4.1.0-cp315-cp315-pyemscripten_2026_5_wasm32.whl", hash = "sha256:eb1425ebac28e456a6e8a14df2c73670c290a6f4afada169cefcf6050b099d0c", size = 20877, upload-time = "2026-11-09T13:47:14.387Z" },
++    { url = "https://files.pythonhosted.org/packages/2e/77/869d1cf93a7376bbcf7f5acd0da23da8b1a13b7565efd3bd2a50342826e7/xxhash-4.1.0-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:ae2bd0330193dc32e51c4ec8f8a824642edf240acfb545f23bed179638435391", size = 37039, upload-time = "2026-11-09T13:47:19.726Z" },
++    { url = "https://files.pythonhosted.org/packages/1f/de/f52aaf9b0bd9a53c7b079c40c1c9a72a6a5f3dad2541113e7fdef922c4be/xxhash-4.1.0-graalpy312-graalpy250_312_native-macosx_11_0_arm64.whl", hash = "sha256:ca7b167cdf6b2c2729cbd2bd6c33e4c1c1ab799890345ce38117b31dcacfea3a", size = 34389, upload-time = "2026-11-09T13:49:02.357Z" },
++    { url = "https://files.pythonhosted.org/packages/48/1a/1f5f87bf0c9b61088a1d2dfd4b30f577b21c96c43f8eb3eab4b0d670fe4d/xxhash-4.1.0-graalpy313-graalpy253_313_native-macosx_11_0_arm64.whl", hash = "sha256:d29b8c866dd9015eb343dd9f8689e7a51dfb33464145f57427194043ab58a33f", size = 33860, upload-time = "2026-11-09T13:47:28.079Z" },
++    { url = "https://files.pythonhosted.org/packages/93/5c/aa12a2f255cceb0941fa706d802bd502f64d42a76f17ea68ad62d860499b/xxhash-4.1.0-pp311-pypy311_pp80-macosx_11_0_arm64.whl", hash = "sha256:50e76857c8c47d8feb48ff1de711eaccfc5d28d97a5b1f7bd449b20796ecbf2b", size = 33938, upload-time = "2026-11-09T13:47:34.712Z" },
++    { url = "https://files.pythonhosted.org/packages/4a/a3/cb57b6c7d4ebd7553736dd88ef8b0dc2a82330f4eca57a11ba9250a5ca4f/xxhash-4.1.0-pp312-pypy312_pp80-macosx_11_0_arm64.whl", hash = "sha256:209ebf5566ae704a931782527a0143e7676d7fbc9a4df4ff91431730691aff0d", size = 34080, upload-time = "2026-11-09T13:49:06.325Z" },
++]
