@@ -50,6 +50,6 @@ def home():
 <div class="tool-icon {escape(item.icon)}"><svg aria-hidden="true"><use href="/static/icons.svg#{escape(item.icon)}"/></svg></div>
 <h3>{escape(item.title)}</h3><p>{escape(item.description)}</p><span class="open">Buka aplikasi
 <svg aria-hidden="true"><use href="/static/icons.svg#arrow"/></svg></span></a>""")
-    return page("Ruang kerja", """<section class="hero"><div><h1>Ruang kerja<br><span>sekretariat</span></h1>
+    return page("Ruang kerja", """<section class="hero"><div><h1>Ruang kerja<br><span>DuaDua</span></h1>
 <p>Susun buletin keamanan siber dan olah dokumen dalam satu ruang kerja.</p></div></section>
 <section class="catalog" id="aplikasi"><h2>Aplikasi</h2><div class="tools">""" + "".join(rows) + "</div></section>")
