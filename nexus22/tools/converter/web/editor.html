@@ -21,7 +21,7 @@
     <label
       >Mesin konversi<select name="engine" id="engine">
         <option value="auto">Otomatis</option>
-        <option value="light" id="light">Mode ringan</option>
+        <option value="light">Mode ringan</option>
         <option value="docling" id="docling" disabled>Docling</option>
       </select></label
     >
@@ -30,22 +30,6 @@
       <button id="convert">Konversi ke Markdown</button>
     </div>
   </form>
-  <details class="panel converter-settings" id="settings-panel">
-    <summary>Pengaturan konversi <span class="hint" id="settings-summary">Memuat…</span></summary>
-    <p class="hint">Berlaku untuk semua pengguna dan konversi berikutnya, tanpa restart. Konversi yang sedang berjalan tetap memakai pengaturan awal.</p>
-    <form id="settings-form">
-      <div id="settings-fields"></div>
-      <p class="hint" id="pipeline-hint"></p>
-      <p class="hint">Preset VLM harus tersedia di Docling yang terpasang. Model baru dapat memerlukan unduhan. CUDA/MPS memerlukan perangkat dan dukungan yang sesuai.</p>
-      <p class="hint">DOCX memakai pembaca dokumen Docling; TXT dibaca langsung. Opsi pipeline, OCR, dan tabel berlaku untuk PDF. Tingkat detail VLM belum tersedia melalui CLI.</p>
-      <div class="actions">
-        <button id="save-settings" disabled>Simpan pengaturan</button>
-        <button id="cancel-settings" type="button" class="secondary" disabled>Batal perubahan</button>
-        <button id="reset-settings" type="button" class="secondary" disabled>Kembali ke konfigurasi server</button>
-      </div>
-    </form>
-    <p role="status" id="settings-status" class="status"></p>
-  </details>
   <p role="status" id="status" class="status"></p>
   <section class="panel" id="result" hidden>
     <h2>Hasil konversi</h2>

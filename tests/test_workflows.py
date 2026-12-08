@@ -14,8 +14,7 @@ from nexus22.app import app
 class Workflows(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, {"CB_DATA_DIR": directory,
-            "NEXUS22_CONVERTER_DATA_DIR": directory + "/converter", "NEXUS22_ALLOW_LIGHT": "true"}))
+        self.enterContext(patch.dict(os.environ, {"CB_DATA_DIR": directory}))
         self.client = self.enterContext(TestClient(app, base_url="http://localhost"))
 
     def test_bulletin_round_trip(self):

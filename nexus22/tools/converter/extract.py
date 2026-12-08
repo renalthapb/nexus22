@@ -13,43 +13,15 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-def docling_executable():
-    return Path(sys.executable).parent / (
+def convert_with_docling_cli(path: Path):
+    path = path.resolve()
+
+    executable = Path(sys.executable).parent / (
         "docling.exe" if sys.platform == "win32"
         else "docling"
     )
 
-
-def docling_command(path, output_dir, settings):
-    command = [str(docling_executable()), str(path.resolve()), "--to", "md",
-               "--output", str(output_dir), "--device", settings.device,
-               "--num-threads", str(settings.cpu_threads)]
-    # PDF pipelines do not configure Docling's DOCX backend.
-    if path.suffix.lower() == ".pdf":
-        command += ["--pipeline", settings.pipeline]
-        if settings.pipeline == "vlm":
-            command += ["--vlm-model", settings.vlm_model]
-        else:
-            command += ["--ocr" if settings.ocr_enabled else "--no-ocr",
-                        "--tables" if settings.table_structure else "--no-tables"]
-            if settings.ocr_enabled:
-                command += ["--ocr-engine", "rapidocr", "--ocr-mode",
-                            "full_page" if settings.full_page_ocr else "default"]
-            if settings.table_structure:
-                model = "docling_tableformer" + ("_v2" if settings.table_model == "v2" else "")
-                command += ["--table-structure-engine", model,
-                            "--table-structure-option", f"do_cell_matching={str(settings.cell_matching).lower()}"]
-                if settings.table_model == "v1":
-                    command += ["--table-mode", settings.table_mode]
-    if settings.artifacts_path is not None:
-        command += ["--artifacts-path", str(settings.artifacts_path)]
-    return command
-
-
-def convert_with_docling_cli(path: Path, settings=None):
-    settings = settings or ConverterSettings.load()
-    path = path.resolve()
-    if not docling_executable().is_file():
+    if not executable.is_file():
         raise ConversionError(
             "Docling CLI tidak ditemukan pada environment Nexus22."
         )
@@ -57,7 +29,13 @@ def convert_with_docling_cli(path: Path, settings=None):
     with TemporaryDirectory(prefix="docling-output-") as temp:
         output_dir = Path(temp)
 
-        command = docling_command(path, output_dir, settings)
+        command = [
+            str(executable),
+            str(path),
+            "--to", "md",
+            "--table-mode", ConverterSettings.load().table_mode,
+            "--output", str(output_dir),
+        ]
 
         LOGGER.info("Running Docling CLI: %s", command)
 
@@ -69,17 +47,13 @@ def convert_with_docling_cli(path: Path, settings=None):
             errors="replace",
         )
 
-        if process.returncode != 0:
-            # CLI errors may be written to either stream. Keep the actual
-            # diagnostic on the server, even when INFO logging is disabled.
-            LOGGER.error("Docling CLI failed (exit=%s). Command: %s\nSTDOUT:\n%s\nSTDERR:\n%s",
-                         process.returncode, command, process.stdout, process.stderr)
-            raise ConversionError(
-                f"Docling CLI gagal (exit={process.returncode}). "
-                "Detail penyebab tersedia pada log ERROR server bertanda 'Docling CLI failed'."
-            )
         if process.stderr:
             LOGGER.info(process.stderr)
+
+        if process.returncode != 0:
+            raise ConversionError(
+                f"Docling CLI gagal: {process.stderr}"
+            )
 
         output_file = output_dir / f"{path.stem}.md"
 
@@ -169,7 +143,6 @@ DEFAULTS = {
     "DOCLING_PIPELINE": "standard",
     "DOCLING_VLM_MODEL": "granite_docling_v2_500m",
     "DOCLING_VLM_DETAIL": "auto",
-    "NEXUS22_CONVERTER_TIMEOUT": "1800",
 }
 
 
@@ -235,24 +208,17 @@ class ConverterSettings:
     pipeline: str = "standard"
     vlm_model: str = "granite_docling_v2_500m"
     vlm_detail: str = "auto"
-    timeout: int = 1800
 
     @classmethod
-    def load(cls, root=None, values=None):
+    def load(cls, root=None):
         root = Path(root) if root is not None else project_root()
-        v = read_config(root) if values is None else values
+        v = read_config(root)
         try:
             threads = int(v["DOCLING_CPU_THREADS"])
             if threads < 1:
                 raise ValueError
         except ValueError as exc:
             raise ConversionError("DOCLING_CPU_THREADS harus bilangan bulat positif.") from exc
-        try:
-            timeout = int(v["NEXUS22_CONVERTER_TIMEOUT"])
-            if not 30 <= timeout <= 7200:
-                raise ValueError
-        except ValueError as exc:
-            raise ConversionError("NEXUS22_CONVERTER_TIMEOUT harus 30–7200 detik.") from exc
         raw_path = v["DOCLING_ARTIFACTS_PATH"].strip()
         artifacts = None
         if raw_path:
@@ -284,7 +250,6 @@ class ConverterSettings:
                 "DOCLING_VLM_DETAIL",
                 ("coarse", "fine", "auto"),
             ),
-            timeout=timeout,
         )
 
 
@@ -513,14 +478,8 @@ def convert(path, engine, settings=None):
     if suffix == ".docx":
         check_docx(path)
     if engine == "docling":
-        content = convert_with_docling_cli(path, settings)
+        content = convert_with_docling_cli(path)
         notes = []
-        if suffix == ".docx":
-            notes.append("DOCX menggunakan pembaca dokumen Docling; opsi pipeline PDF, OCR, dan tabel PDF tidak diterapkan.")
-        elif settings.pipeline == "vlm":
-            notes.append("Pipeline VLM memakai preset model; pengaturan OCR dan tabel standard tidak diterapkan.")
-            if settings.vlm_detail != "auto":
-                notes.append("DOCLING_VLM_DETAIL tidak tersedia pada Docling CLI dan tidak diterapkan.")
     elif suffix == ".pdf":
         content, notes = extract_pdf(path)
     elif suffix == ".docx":
