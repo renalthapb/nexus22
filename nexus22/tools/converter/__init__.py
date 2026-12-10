@@ -21,8 +21,16 @@ logger = logging.getLogger(__name__)
 
 @router.get('/')
 def editor():
-    return page(tool.title, (web / 'editor.html').read_text(encoding='utf-8'),
-                '/alat/markdown/assets/editor.js')
+    version = (web / 'editor.js').stat().st_mtime_ns
+
+    response = page(
+        tool.title,
+        (web / 'editor.html').read_text(encoding='utf-8'),
+        f'/alat/markdown/assets/editor.js?v={version}'
+    )
+
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
 
 @router.get('/config')
 def config():
