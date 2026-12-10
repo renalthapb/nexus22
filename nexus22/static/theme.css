@@ -1,0 +1,50 @@
+/* Nexus22 shared theme. Load after the module stylesheet. */
+:root{color-scheme:light;--nx-bg:#f4f7f9;--nx-surface:#fff;--nx-raised:#f8fafc;--nx-input:#fff;--nx-text:#142637;--nx-muted:#526679;--nx-line:#ccdae1;--nx-accent:#106b79;--nx-focus:#1293a8;--nx-select:#e8f5f5;--nx-button:#104e60;--nx-button-hover:#0a394a;--nx-danger:#a12635;--nx-success:#24744e;--nx-warning:#a95811;--nx-danger-bg:#fff0f2;--nx-success-bg:#edf8f2;--nx-warning-bg:#fff3e4;--nx-shadow:0 4px 18px #112e4208}
+:root[data-nexus-theme=dark]{color-scheme:dark;--nx-bg:#0d141d;--nx-surface:#151f2b;--nx-raised:#1b2836;--nx-input:#101a25;--nx-text:#e5edf5;--nx-muted:#a3b5c7;--nx-line:#344456;--nx-accent:#64e1d4;--nx-focus:#64e1d4;--nx-select:#183b40;--nx-button:#17616d;--nx-button-hover:#1b7581;--nx-danger:#ff9eab;--nx-success:#8be1b1;--nx-warning:#f5c582;--nx-danger-bg:#3b202b;--nx-success-bg:#17372c;--nx-warning-bg:#3b3023;--nx-shadow:0 6px 22px #0003}
+/* Shared header remains branded navy in both themes. */
+.nx-theme-control{display:inline-flex;align-items:center;gap:7px;flex:none;margin:0;padding:4px 8px;background:#102b39;border:1px solid #395563;border-radius:9px;color:#c9e5e8;font:600 12px/1.4 Inter,"Segoe UI",Arial,sans-serif;white-space:nowrap}
+.nx-theme-control .nx-theme-icon{display:grid;place-items:center;color:#75d9df;flex:none}
+.nx-theme-control select{width:auto;min-width:0;margin:0;padding:5px 2px;font:inherit;color:#e6f4f6;background:#102b39;border:0;border-radius:4px;cursor:pointer;color-scheme:dark}
+.nx-theme-control select:focus-visible{outline:2px solid #7de8df;outline-offset:2px}
+.mast-inner nav{align-items:center}.top .nx-theme-control{margin-left:0}
+@media(max-width:680px){.mast-inner{flex-wrap:wrap;gap:8px;padding:8px 0}.mast-inner nav{flex-wrap:wrap;justify-content:flex-end;gap:10px}.nx-theme-control{padding:2px 5px;gap:3px}.nx-theme-control .nx-theme-icon{display:none}.top{flex-wrap:wrap;gap:8px!important}}
+@media(max-width:360px){.mast-inner nav{width:100%;justify-content:space-between}}
+/* Main hub and native modules. Scoped so the embedded Cyber Blitz stylesheet remains independent. */
+:root[data-nexus-theme=dark]:has(.masthead){background:var(--nx-bg);color:var(--nx-text);--muted:var(--nx-muted);--border:var(--nx-line)}
+:root[data-nexus-theme=dark] .masthead{border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] .masthead~main :is(.tool-card,.panel,.dc-panel){background:var(--nx-surface);border-color:var(--nx-line);box-shadow:var(--nx-shadow)}
+:root[data-nexus-theme=dark] .masthead~main .tool-card:hover{border-color:var(--nx-accent)}
+:root[data-nexus-theme=dark] .masthead~main .tool-icon{background:#173941;border-color:#315964;color:#80e2e1}
+:root[data-nexus-theme=dark] .masthead~main .tool-icon.markdown{background:#302948;border-color:#54456f;color:#c7b6ff}
+:root[data-nexus-theme=dark] .masthead~main :is(.open,.back){color:var(--nx-accent);border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] .masthead~main :is(input,select,textarea){color:var(--nx-text);background:var(--nx-input);border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] .masthead~main input[type=file]{background:var(--nx-raised);border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] .masthead~main input::file-selector-button{background:var(--nx-surface);color:var(--nx-text);border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] .masthead~main :is(button,.button){background:var(--nx-button);color:#fff}
+:root[data-nexus-theme=dark] .masthead~main :is(button,.button):not(:disabled):hover{background:var(--nx-button-hover)}
+:root[data-nexus-theme=dark] .masthead~main .status.error{color:var(--nx-danger)}
+:root[data-nexus-theme=dark] .masthead~main .dc{--dc-accent:var(--nx-accent);--dc-line:var(--nx-line);--dc-muted:var(--nx-muted);--dc-soft:var(--nx-raised)}
+:root[data-nexus-theme=dark] .masthead~main .dc-choice{background:var(--nx-raised)}
+:root[data-nexus-theme=dark] .masthead~main .dc-choice:has(input:checked){background:var(--nx-select);border-color:var(--nx-accent)}
+:root[data-nexus-theme=dark] .masthead~main .dc-choice:has(input:checked) .dc-mark{color:#102b39}
+:root[data-nexus-theme=light] .masthead~main .dc{--dc-accent:#087c73;--dc-muted:var(--nx-muted);--dc-line:var(--nx-line);--dc-soft:var(--nx-surface)}
+/* Cyber Blitz: integrated app uses the separate upstream stylesheet. */
+:root[data-nexus-theme=dark]:has(.top .nx-home){--navy:var(--nx-text);--blue:var(--nx-accent);--ink:var(--nx-text);--muted:var(--nx-muted);--line:var(--nx-line);--bg:var(--nx-bg);--white:var(--nx-surface);--red:var(--nx-danger);--orange:var(--nx-warning);--green:var(--nx-success);--shadow:var(--nx-shadow);background:var(--nx-bg)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.metrics>div,.panel,.paper,.issue,.feed-notice,.clipboard-dialog,.progress-item,#templateDialog){background:var(--nx-surface);color:var(--nx-text)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.toolbar,.preview,.highlight,th,.summarybox,.scoreline span,.guide pre,.settings-preview,.setting-readonly,.empty>span){background:var(--nx-raised);color:var(--nx-text)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(textarea,input:not([type=checkbox]):not([type=radio]),select:not(.nx-theme-control select)){background:var(--nx-input);color:var(--nx-text);border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.btn:not(.primary):not(.ai-generate),.subtle){background:var(--nx-raised);color:var(--nx-text);border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.btn.primary,.ai-generate,.sectionbar,#toast){background:var(--nx-button);color:#fff;border-color:var(--nx-button)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.toolbar button,.issue p,.issue li,.paperbrand strong,.paperbrand small){color:var(--nx-muted)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) .paperbrand strong{color:var(--nx-text)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.toolbar button:hover,.subtle:hover,.feed-item.chosen,.workspace-tab.active,.nav-count,.blue){background:var(--nx-select);color:var(--nx-accent);border-color:var(--nx-line)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.message.ok,.feed-notice.ok,.green){background:var(--nx-success-bg);color:var(--nx-success)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.message.error,.feed-notice.error,.red){background:var(--nx-danger-bg);color:var(--nx-danger)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) .orange{background:var(--nx-warning-bg);color:var(--nx-warning)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) :is(.danger,.feed-row-actions .danger){color:var(--nx-danger)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) .tab.active{border-color:var(--nx-accent)}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) .metrics>div{border-top-color:#3b7c84}
+:root[data-nexus-theme=dark] body:has(.top .nx-home) .paperbrand{border-color:var(--nx-accent)}
+:root[data-nexus-theme=dark] :focus-visible{outline-color:var(--nx-focus)}
+:root[data-nexus-theme=dark] a:not([class]){color:var(--nx-accent)}
+:root[data-nexus-theme=dark] .masthead nav a{color:#cad7e0}
