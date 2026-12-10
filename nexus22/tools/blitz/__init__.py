@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from ...core import Tool
+from ...core import Tool, theme_assets
 from .upstream.app import LIMIT, Handler
 from .upstream.engine.settings import SettingsStore
 from .upstream.feeds import FeedStore
@@ -59,6 +59,9 @@ class HubHandler(Handler):
         self.rfile = io.BytesIO(body)
 
     def respond(self, status, body, mime, extra=None):
+        # Apply Nexus22 theme only to the integrated HTML response.
+        if mime.split(";", 1)[0].strip().lower() == "text/html" and b"</head>" in body:
+            body = body.replace(b"</head>", theme_assets().encode("utf-8") + b"</head>", 1)
         return Response(content=body, status_code=status, headers=self.response_headers(body, mime, extra))
 
 

@@ -9,3 +9,8 @@ dist/
 
 # AI Model Cache
 models/
+
+# Nexus22 Update Backups
+.nexus22-ui-backup/
+.nexus22-theme-backup/
+.nexus22-update-backup/

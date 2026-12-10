@@ -1,13 +1,15 @@
 """Local document conversion using the Docling executable in this environment."""
+import base64
+import io
 import json
 import logging
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
 LOGGER = logging.getLogger(__name__)
 ROOT = next((parent for parent in Path(__file__).resolve().parents
@@ -54,6 +56,61 @@ def positive_int(key, default):
     raise ConversionError(f'{key} harus bilangan bulat positif.')
 
 
+PRESETS = {
+    'fast': ('Fast', 'PDF digital; ekstraksi tanpa model layout.'),
+    'balanced': ('Balanced', 'OCR otomatis, tabel akurat dan hierarki judul.'),
+    'scanned': ('Scanned Document', 'OCR seluruh halaman; cocok untuk dokumen pindai.'),
+    'accurate': ('High Accuracy', 'OCR berbasis layout, tabel akurat dan hierarki judul.'),
+    'vision': ('AI Vision', 'Vision Language Model; dapat lambat pada CPU.'),
+    'custom': ('Custom / Server defaults', 'Mengikuti pengaturan manual di .env.'),
+}
+OUTPUT_FORMATS = {
+    'md': ('Markdown', '.md'), 'json': ('JSON', '.json'),
+    'yaml': ('YAML', '.yaml'), 'html': ('HTML', '.html'),
+    'html_split_page': ('HTML Split Page', '.html'), 'text': ('Plain Text', '.txt'),
+    'doctags': ('DocTags', '.doctags'), 'doclang': ('DocLang', '.dclg.xml'),
+    'dclx': ('DocLang Archive', '.dclx'), 'chunks': ('Chunks', '.chunks.jsonl'),
+    'latex': ('LaTeX', '.tex'),
+}
+
+
+def default_preset():
+    # Existing deployments without the new setting retain their manual options.
+    return choice('DOCLING_DEFAULT_PRESET', 'custom', tuple(PRESETS))
+
+
+def validate_outputs(values):
+    values = tuple(dict.fromkeys(values))
+    if not values or any(value not in OUTPUT_FORMATS for value in values):
+        raise ConversionError('Pilih minimal satu format output yang valid.')
+    if 'html' in values and 'html_split_page' in values:
+        raise ConversionError('HTML dan HTML Split Page tidak dapat dipilih bersamaan (nama file sama).')
+    return values
+
+
+def default_outputs():
+    return validate_outputs(x.strip().lower() for x in os.getenv('DOCLING_DEFAULT_OUTPUTS', 'md').split(',') if x.strip())
+
+
+def preset_settings(settings, preset):
+    if preset not in PRESETS:
+        raise ConversionError('Preset konversi tidak dikenal.')
+    if preset == 'custom':
+        return settings
+    if preset == 'fast':
+        return replace(settings, pipeline='native', ocr=False, tables=False,
+                       heading_hierarchy=False, image_mode='placeholder')
+    if preset == 'vision':
+        return replace(settings, pipeline='vlm', ocr=False, tables=False,
+                       heading_hierarchy=False, image_mode='referenced')
+    return replace(settings, pipeline='standard', ocr=True, tables=True,
+                   table_model='v1', table_mode='accurate', cell_matching=True,
+                   full_page_ocr=preset == 'scanned', heading_hierarchy=True,
+                   ocr_mode={'balanced': 'default', 'scanned': 'full_page',
+                             'accurate': 'pdf_aware_layout_regions'}[preset],
+                   image_mode='placeholder' if preset == 'balanced' else 'referenced')
+
+
 @dataclass(frozen=True)
 class ConverterSettings:
     pipeline: str
@@ -71,6 +128,12 @@ class ConverterSettings:
     log_level: str
     debug_errors: bool
     auto_download: bool = True
+    ocr_mode: str = 'default'
+    ocr_language: str = ''
+    heading_hierarchy: bool = False
+    image_mode: str = 'placeholder'
+    chunks_type: str = 'hierarchical'
+    max_output_mb: int = 50
 
     @classmethod
     def load(cls):
@@ -81,7 +144,7 @@ class ConverterSettings:
             path = Path(raw).expanduser()
             artifacts = (path if path.is_absolute() else ROOT / path).resolve()
         return cls(
-            pipeline=choice('DOCLING_PIPELINE', 'standard', ('standard', 'vlm')),
+            pipeline=choice('DOCLING_PIPELINE', 'standard', ('standard', 'native', 'legacy', 'vlm')),
             vlm_model=os.getenv('DOCLING_VLM_MODEL', 'granite_docling_v2_500m').strip(),
             table_model=choice('DOCLING_TABLE_MODEL', 'v1', ('v1', 'v2')),
             table_mode=choice('DOCLING_TABLE_MODE', 'accurate', ('accurate', 'fast')),
@@ -96,14 +159,25 @@ class ConverterSettings:
             log_level=choice('NEXUS22_CONVERTER_LOG_LEVEL', 'info', ('debug', 'info', 'warning', 'error')).upper(),
             debug_errors=boolean('NEXUS22_CONVERTER_DEBUG_ERRORS', False),
             auto_download=auto_download,
+            ocr_mode=choice('DOCLING_OCR_MODE', 'default', ('default', 'full_page', 'layout_regions', 'pdf_aware_layout_regions')),
+            ocr_language=os.getenv('DOCLING_OCR_LANGUAGE', '').strip(),
+            heading_hierarchy=boolean('DOCLING_HEADING_HIERARCHY', False),
+            image_mode=choice('DOCLING_IMAGE_EXPORT_MODE', 'placeholder', ('placeholder', 'embedded', 'referenced')),
+            chunks_type=choice('DOCLING_CHUNKS_TYPE', 'hierarchical', ('hierarchical', 'hybrid')),
+            max_output_mb=positive_int('NEXUS22_CONVERTER_MAX_OUTPUT_MB', 50),
         )
 
 
-def build_command(executable, source, output, settings):
-    cmd = [str(executable), 'convert', str(source.resolve()), '--to', 'md',
+def build_command(executable, source, output, settings, outputs=('md',)):
+    outputs = validate_outputs(outputs)
+    cmd = [str(executable), 'convert', str(source.resolve()),
            '--output', str(output.resolve()), '--device', settings.device,
            '--num-threads', str(settings.threads), '--no-enable-remote-services',
-           '--no-allow-external-plugins']
+           '--no-allow-external-plugins', '--image-export-mode', settings.image_mode]
+    for fmt in outputs:
+        cmd += ['--to', fmt]
+    if 'chunks' in outputs:
+        cmd += ['--chunks-type', settings.chunks_type]
     if not settings.auto_download:
         if settings.artifacts_path is None:
             raise ConversionError('Isi DOCLING_ARTIFACTS_PATH saat DOCLING_AUTO_DOWNLOAD=false.')
@@ -117,12 +191,15 @@ def build_command(executable, source, output, settings):
             if not settings.vlm_model:
                 raise ConversionError('DOCLING_VLM_MODEL wajib diisi untuk pipeline VLM.')
             cmd += ['--vlm-model', settings.vlm_model]
-        else:
+        elif settings.pipeline in ('standard', 'legacy'):
+            if settings.heading_hierarchy:
+                cmd += ['--heading-hierarchy']
             cmd += ['--ocr' if settings.ocr else '--no-ocr', '--tables' if settings.tables else '--no-tables']
             if settings.ocr:
                 cmd += ['--ocr-engine', 'rapidocr', '--ocr-option', 'backend=onnxruntime']
-                if settings.full_page_ocr:
-                    cmd += ['--ocr-mode', 'full_page']
+                cmd += ['--ocr-mode', 'full_page' if settings.full_page_ocr else settings.ocr_mode]
+                if settings.ocr_language:
+                    cmd += ['--ocr-lang', settings.ocr_language]
             if settings.tables:
                 engine = 'docling_tableformer_v2' if settings.table_model == 'v2' else 'docling_tableformer'
                 cmd += ['--table-structure-engine', engine, '--table-structure-option',
@@ -156,7 +233,10 @@ def model_environment(settings):
     return env
 
 
-def convert_with_docling_cli(path, settings=None):
+def convert_with_docling_cli(path, settings=None, outputs=None):
+    # Preserve legacy callers returning a Markdown string when outputs is omitted.
+    legacy = outputs is None
+    outputs = validate_outputs(('md',) if legacy else outputs)
     path = Path(path).resolve()
     settings = settings or ConverterSettings.load()
     executable = docling_executable()
@@ -169,7 +249,7 @@ def convert_with_docling_cli(path, settings=None):
     LOGGER.setLevel(settings.log_level)
     with TemporaryDirectory(prefix='docling-output-') as temp:
         output = Path(temp)
-        cmd = build_command(executable, path, output, settings)
+        cmd = build_command(executable, path, output, settings, outputs)
         LOGGER.info('Docling CLI: %s', cmd)
         try:
             result = subprocess.run(cmd, env=env, cwd=output, capture_output=True, text=True,
@@ -196,10 +276,45 @@ def convert_with_docling_cli(path, settings=None):
             if settings.debug_errors:
                 message += '\n' + diagnostic[-4000:]
             raise ConversionError(message)
-        md = output / f'{path.stem}.md'
-        if not md.is_file():
-            raise ConversionError('Docling CLI tidak menghasilkan berkas Markdown.')
-        return md.read_text(encoding='utf-8')
+        if legacy:
+            md = output / f'{path.stem}.md'
+            if not md.is_file():
+                raise ConversionError('Docling CLI tidak menghasilkan berkas Markdown.')
+            return md.read_text(encoding='utf-8')
+        return collect_outputs(output, path.stem, outputs, settings)
+
+
+def encoded_file(name, data, fmt):
+    return {'filename': name, 'format': fmt,
+            'base64': base64.b64encode(data).decode('ascii')}
+
+
+def collect_outputs(output, stem, outputs, settings):
+    files = [p for p in output.rglob('*') if p.is_file() and not p.is_symlink()]
+    if sum(p.stat().st_size for p in files) > settings.max_output_mb * 1024**2:
+        raise ConversionError(f'Hasil ekspor melebihi batas {settings.max_output_mb} MiB.')
+    primary = []
+    for fmt in outputs:
+        p = output / (stem + OUTPUT_FORMATS[fmt][1])
+        if not p.is_file() or p.is_symlink():
+            raise ConversionError(f'Docling tidak menghasilkan output {fmt}. Periksa log dan versi CLI.')
+        primary.append((fmt, p))
+    markdown = next((p.read_text(encoding='utf-8') for fmt, p in primary if fmt == 'md'), None)
+    if markdown is not None and not markdown.strip():
+        raise ConversionError('Tidak ada teks yang dapat diekspor ke Markdown.')
+    result = {'markdown': markdown, 'notes': [], 'files': [], 'archive': None}
+    # Referenced assets must be downloaded alongside their documents. Keep paths intact.
+    has_assets = any(p not in [item[1] for item in primary] for p in files)
+    if has_assets:
+        result['notes'].append('Gambar/aset tersedia dalam ZIP. Unduh ZIP agar referensi tetap berfungsi.')
+    if len(primary) > 1 or has_assets or settings.image_mode == 'referenced':
+        stream = io.BytesIO()
+        with ZipFile(stream, 'w', ZIP_DEFLATED) as archive:
+            for p in files:
+                archive.write(p, p.relative_to(output).as_posix())
+        result['archive'] = encoded_file(stem + '.zip', stream.getvalue(), 'zip')
+    result['files'] = [encoded_file(p.name, p.read_bytes(), fmt) for fmt, p in primary]
+    return result
 
 
 def check_docx(path):
@@ -213,9 +328,18 @@ def check_docx(path):
         raise ConversionError('Paket DOCX rusak atau formatnya tidak sesuai.') from exc
 
 
-def convert(path, engine='auto', settings=None):
+def convert(path, engine='auto', settings=None, *, preset=None, outputs=None):
     path = Path(path)
     suffix = path.suffix.lower()
+    multi = outputs is not None or preset is not None
+    if multi:
+        outputs = validate_outputs(default_outputs() if outputs is None else outputs)
+        settings = settings or ConverterSettings.load()
+        # The processing preset is PDF-specific; DOCX uses its native backend.
+        if suffix == '.pdf':
+            settings = preset_settings(settings, preset or default_preset())
+        elif preset is not None and preset not in PRESETS:
+            raise ConversionError('Preset konversi tidak dikenal.')
     if engine not in ('auto', 'light', 'docling'):
         raise ConversionError('Engine konversi tidak dikenal.')
     if suffix not in ('.pdf', '.docx', '.txt'):
@@ -229,11 +353,23 @@ def convert(path, engine='auto', settings=None):
             raise ConversionError('Gunakan berkas teks UTF-8.') from exc
         if '\x00' in content:
             raise ConversionError('Berkas bukan teks UTF-8 yang valid.')
+        if multi:
+            if any(fmt not in ('md', 'text') for fmt in outputs):
+                raise ConversionError('TXT hanya mendukung Markdown dan Plain Text.')
+            if not content.strip():
+                raise ConversionError('Tidak ada teks yang dapat diekspor.')
+            with TemporaryDirectory(prefix='text-output-') as temp:
+                directory = Path(temp)
+                for fmt in outputs:
+                    (directory / (path.stem + OUTPUT_FORMATS[fmt][1])).write_text(content, encoding='utf-8')
+                return collect_outputs(directory, path.stem, outputs, replace(settings, image_mode='placeholder'))
     else:
         if engine == 'light':
             raise ConversionError('PDF dan DOCX wajib menggunakan Docling CLI.')
         if suffix == '.docx':
             check_docx(path)
+        if multi:
+            return convert_with_docling_cli(path, settings, outputs)
         content = convert_with_docling_cli(path, settings or ConverterSettings.load())
     if not content.strip():
         raise ConversionError('Tidak ada teks yang dapat diekspor.')

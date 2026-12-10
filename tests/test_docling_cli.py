@@ -36,7 +36,7 @@ class DoclingCliTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index('--num-threads')+1], '8')
 
     def test_explicit_artifacts(self):
-        os.environ['DOCLING_ARTIFACTS_PATH'] = str(self.root)
+        os.environ.update(DOCLING_ARTIFACTS_PATH=str(self.root), DOCLING_AUTO_DOWNLOAD='false')
         cmd = self.command()
         self.assertEqual(cmd[cmd.index('--artifacts-path')+1], str(self.root))
 
@@ -54,6 +54,39 @@ class DoclingCliTests(unittest.TestCase):
         self.assertIn('--no-ocr', cmd)
         self.assertIn('do_cell_matching=false', cmd)
         self.assertNotIn('--table-mode', cmd)
+
+    def test_presets_and_multi_output(self):
+        base = extract.ConverterSettings.load()
+        for preset, pipeline in [('fast', 'native'), ('balanced', 'standard'),
+                                 ('scanned', 'standard'), ('accurate', 'standard'), ('vision', 'vlm')]:
+            settings = extract.preset_settings(base, preset)
+            cmd = extract.build_command(self.exe, self.source, self.root, settings, ('md', 'json'))
+            self.assertEqual(cmd[cmd.index('--pipeline') + 1], pipeline)
+            self.assertEqual([cmd[i+1] for i, value in enumerate(cmd) if value == '--to'], ['md', 'json'])
+            if preset in ('fast', 'vision'):
+                self.assertNotIn('--ocr-engine', cmd)
+            if preset == 'scanned':
+                self.assertIn('full_page', cmd)
+            if preset == 'accurate':
+                self.assertIn('pdf_aware_layout_regions', cmd)
+
+    def test_collect_outputs(self):
+        import base64, io
+        from zipfile import ZipFile
+        output = self.root / 'export'
+        output.mkdir()
+        (output / 'input.md').write_text('# Test', encoding='utf-8')
+        (output / 'input.json').write_text('{}', encoding='utf-8')
+        (output / 'assets').mkdir()
+        (output / 'assets' / 'image.png').write_bytes(b'png')
+        settings = extract.preset_settings(extract.ConverterSettings.load(), 'scanned')
+        result = extract.collect_outputs(output, 'input', ('md', 'json'), settings)
+        self.assertEqual(result['markdown'], '# Test')
+        self.assertEqual(len(result['files']), 2)
+        with ZipFile(io.BytesIO(base64.b64decode(result['archive']['base64']))) as archive:
+            self.assertIn('assets/image.png', archive.namelist())
+        with self.assertRaises(extract.ConversionError):
+            extract.validate_outputs(('html', 'html_split_page'))
 
     def test_docx_flags(self):
         self.source = self.root / 'input.docx'
