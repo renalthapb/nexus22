@@ -7,12 +7,13 @@ from typing import Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from ...core import Tool, page
-from .extract import ConversionError, ConversionTimeout, convert as extract, has_docling
+from .extract import (ConversionError, ConversionTimeout, convert as extract, has_docling,
+                      PRESETS, OUTPUT_FORMATS, default_preset, default_outputs)
 
 router = APIRouter()
 web = Path(__file__).parent / 'web'
-tool = Tool('markdown', 'Konverter Markdown',
-            'Ubah PDF, DOCX, atau TXT menjadi Markdown yang bisa disunting.',
+tool = Tool('markdown', 'Document Converter',
+            'Konversi PDF, DOCX, atau TXT ke berbagai format dengan Docling.',
             router, web, 'markdown', 20)
 limit = 20 * 1024**2
 slots = BoundedSemaphore(2)
@@ -25,10 +26,17 @@ def editor():
 
 @router.get('/config')
 def config():
-    return {'docling': has_docling()}
+    try:
+        return {'docling': has_docling(), 'default_preset': default_preset(),
+                'default_outputs': default_outputs(),
+                'presets': [{'id': key, 'label': val[0], 'description': val[1]} for key, val in PRESETS.items()],
+                'outputs': [{'id': key, 'label': val[0], 'extension': val[1]} for key, val in OUTPUT_FORMATS.items()]}
+    except ConversionError as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 @router.post('/convert')
-def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docling'] = Form('auto')):
+def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docling'] = Form('auto'),
+            preset: str | None = Form(None), outputs: list[str] | None = Form(None)):
     name = Path((file.filename or '').replace('\\', '/')).name
     suffix = Path(name).suffix.lower()
     if suffix not in {'.pdf', '.docx', '.txt'}:
@@ -39,7 +47,10 @@ def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docl
         raise HTTPException(429, 'Dua konversi sedang berjalan. Coba lagi setelah salah satunya selesai.')
     try:
         with TemporaryDirectory(prefix='nexus22-') as temp:
-            source = Path(temp) / ('input' + suffix)
+            # Preserve safe source stem so archive links and names stay consistent.
+            import re
+            stem = re.sub(r'[^\w. -]', '_', Path(name).stem).strip(' .')[:100] or 'document'
+            source = Path(temp) / (stem + suffix)
             with source.open('wb') as handle:
                 total = 0
                 while chunk := file.file.read(1024 * 1024):
@@ -50,7 +61,11 @@ def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docl
             if not total:
                 raise HTTPException(422, 'Berkas kosong.')
             try:
-                result = extract(source, engine)
+                selected = default_outputs() if outputs is None else outputs
+                if suffix == '.txt' and outputs is None:
+                    selected = tuple(fmt for fmt in selected if fmt in ('md', 'text')) or ('md',)
+                result = extract(source, engine, preset=preset or default_preset(),
+                                 outputs=selected)
             except ConversionTimeout as exc:
                 raise HTTPException(504, str(exc)) from exc
             except ConversionError as exc:

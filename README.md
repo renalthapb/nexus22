@@ -29,7 +29,7 @@ Nexus22 adalah aplikasi web modular berbasis Python untuk mendukung pekerjaan se
 | Modul | Fungsi utama | Endpoint |
 | --- | --- | --- |
 | Cyber Blitz Generator | Penyusunan buletin, agregasi RSS/Atom, pemilihan isu, validasi Markdown, integrasi Gemini, dan ekspor DOCX | `/alat/cyber-blitz/` |
-| Konverter Markdown | Konversi PDF, DOCX, dan TXT ke Markdown yang dapat disunting dan diunduh | `/alat/markdown/` |
+| Konverter Markdown | Konversi PDF, DOCX, dan TXT dengan preset dan multi-output | `/alat/markdown/` |
 
 Nexus22 menggunakan arsitektur modular. Modul baru dapat ditambahkan tanpa mengubah daftar menu utama secara manual.
 
@@ -126,18 +126,18 @@ Konfigurasi aplikasi disimpan dalam `.env` di root proyek. Nilai environment pro
 ### Server
 
 ```dotenv
-SEKRE_HOST=127.0.0.1
-SEKRE_PORT=8000
+NEXUS_HOST=127.0.0.1
+NEXUS_PORT=8000
 ```
 
 | Variabel | Keterangan |
 | --- | --- |
-| `SEKRE_HOST` | Alamat bind HTTP. Gunakan `127.0.0.1` untuk akses lokal atau `0.0.0.0` untuk seluruh antarmuka IPv4. |
-| `SEKRE_PORT` | Port HTTP, antara 1 dan 65535. Default `8000`. |
+| `NEXUS_HOST` | Alamat bind HTTP. Gunakan `127.0.0.1` untuk akses lokal atau `0.0.0.0` untuk seluruh antarmuka IPv4. |
+| `NEXUS_PORT` | Port HTTP, antara 1 dan 65535. Default `8000`. |
 
-Nama variabel `SEKRE_HOST` dan `SEKRE_PORT` tetap digunakan oleh launcher Nexus22 meskipun package lama telah dihapus. Jangan menggantinya dengan nama variabel lain tanpa menyesuaikan kode aplikasi.
+Gunakan `NEXUS_HOST` dan `NEXUS_PORT`. Nama lama `SEKRE_HOST` dan `SEKRE_PORT` masih diterima sebagai fallback untuk migrasi; nama baru memiliki prioritas.
 
-Untuk penggunaan pada server jaringan internal, ubah `SEKRE_HOST` menjadi `0.0.0.0` dan batasi akses menggunakan firewall atau reverse proxy. Nexus22 belum menyediakan autentikasi pengguna bawaan.
+Untuk penggunaan pada server jaringan internal, ubah `NEXUS_HOST` menjadi `0.0.0.0` dan batasi akses menggunakan firewall atau reverse proxy. Nexus22 belum menyediakan autentikasi pengguna bawaan.
 
 Sebagai alternatif, jalankan Uvicorn langsung dengan parameter bind eksplisit:
 
@@ -161,6 +161,14 @@ API key dapat diperoleh melalui [Google AI Studio](https://aistudio.google.com/)
 ### Konfigurasi konverter
 
 ```dotenv
+DOCLING_DEFAULT_PRESET=balanced
+DOCLING_DEFAULT_OUTPUTS=md,json
+DOCLING_OCR_MODE=default
+DOCLING_OCR_LANGUAGE=
+DOCLING_HEADING_HIERARCHY=true
+DOCLING_IMAGE_EXPORT_MODE=placeholder
+DOCLING_CHUNKS_TYPE=hierarchical
+NEXUS22_CONVERTER_MAX_OUTPUT_MB=50
 DOCLING_PIPELINE=standard
 DOCLING_VLM_MODEL=granite_docling_v2_500m
 
@@ -183,7 +191,15 @@ NEXUS22_CONVERTER_DEBUG_ERRORS=false
 
 | Variabel | Penggunaan |
 | --- | --- |
-| `DOCLING_PIPELINE` | `standard` (default) atau `vlm`, untuk PDF. |
+| `DOCLING_DEFAULT_PRESET` | `fast`, `balanced`, `scanned`, `accurate`, `vision`, `custom`. Tanpa variabel ini, instalasi lama memakai `custom`. |
+| `DOCLING_DEFAULT_OUTPUTS` | Daftar format dipisah koma, misalnya `md,json`. |
+| `DOCLING_OCR_MODE` | `default`, `full_page`, `layout_regions`, `pdf_aware_layout_regions` untuk preset custom. |
+| `DOCLING_OCR_LANGUAGE` | Bahasa OCR opsional sesuai engine RapidOCR; kosong mengikuti default engine. |
+| `DOCLING_HEADING_HIERARCHY` | Hierarki heading pada preset custom. |
+| `DOCLING_IMAGE_EXPORT_MODE` | `placeholder`, `embedded`, `referenced` pada preset custom. |
+| `DOCLING_CHUNKS_TYPE` | `hierarchical` atau `hybrid`; hybrid mungkin membutuhkan model tokenizer. |
+| `NEXUS22_CONVERTER_MAX_OUTPUT_MB` | Batas ukuran total hasil ekspor sebelum encoding (MiB), default 50. |
+| `DOCLING_PIPELINE` | `standard`, `native`, `legacy`, atau `vlm` untuk preset custom PDF. |
 | `DOCLING_VLM_MODEL` | Preset model untuk pipeline VLM. |
 | `DOCLING_TABLE_MODEL` | `v1` atau `v2`, pipeline standard. |
 | `DOCLING_TABLE_MODE` | `accurate` atau `fast`, TableFormer V1. |
@@ -228,11 +244,26 @@ Kode dan aset bawaan modul tersedia di `nexus22/tools/blitz/upstream/`.
 
 ## Konverter Markdown
 
-PDF dan DOCX diproses oleh executable Docling CLI dari virtual environment aplikasi, tanpa Python API Docling atau fallback mode ringan. TXT UTF-8 dibaca langsung. Hasil Markdown dapat disunting di browser dan diunduh.
+Document Converter tetap menggunakan endpoint `/alat/markdown/` untuk kompatibilitas. PDF dan DOCX diproses oleh executable Docling CLI dari virtual environment aplikasi. TXT UTF-8 dibaca langsung. Hasil Markdown dapat disunting di browser.
+
+| Preset PDF | Pipeline | OCR | Tabel | Gambar |
+| --- | --- | --- | --- | --- |
+| Fast | native | Tidak | Tidak | placeholder |
+| Balanced | standard | default | accurate (v1) | placeholder |
+| Scanned Document | standard | full_page | accurate (v1) | referenced |
+| High Accuracy | standard | pdf_aware_layout_regions | accurate (v1) | referenced |
+| AI Vision | vlm | Oleh VLM | Oleh VLM | referenced |
+| Custom | .env | .env | .env | .env |
+
+Pilih satu atau beberapa output: Markdown, JSON, YAML, HTML, HTML Split Page, Plain Text, DocTags, DocLang, DCLX, Chunks, LaTeX. HTML dan HTML Split Page saling eksklusif karena Docling menulis keduanya ke nama yang sama. TXT hanya mendukung Markdown dan Plain Text. WebVTT tidak ditawarkan karena konverter tidak menerima audio/video.
+
+Satu pemanggilan CLI memakai `--to` berulang. Unduh setiap format secara terpisah atau ZIP berisi semua hasil asli dan aset. Jika gambar referenced digunakan, gunakan ZIP agar path gambar tetap valid. Suntingan Markdown dapat diunduh terpisah; ZIP tidak diubah oleh editor. HTML tidak dipreview langsung untuk menghindari eksekusi konten dokumen.
+
+Preset mengatur opsi pipeline PDF, tetapi model VLM, bahasa OCR, device, threads, cache, logging dan timeout tetap berasal dari server. DOCX memakai backend native tanpa opsi pipeline PDF. Model untuk VLM mungkin perlu diunduh terlebih dahulu. Cek dukungan CLI pada versi terpasang.
 
 | Format | Pemrosesan |
 | --- | --- |
-| PDF | Pipeline standard (layout, tabel, RapidOCR) atau VLM sesuai konfigurasi. |
+| PDF | Pipeline native, standard, legacy, atau VLM sesuai preset. |
 | DOCX | Backend DOCX bawaan Docling CLI. |
 | TXT | Pembacaan UTF-8 langsung, tanpa model. |
 
@@ -254,7 +285,7 @@ uv run --extra docling docling-tools models download -o models/docling
 uv run --extra docling docling-tools models download rapidocr --rapidocr-backend-lang onnxruntime:ch -o models/docling
 ```
 
-Sesuaikan backend, bahasa, dan ukuran model dengan pesan error Docling serta opsi `--help`. Setelah lengkap, atur `DOCLING_ARTIFACTS_PATH=./models/docling`. Jangan mengarahkannya ke subfolder `RapidOcr`. Untuk VLM, pilih `DOCLING_PIPELINE=vlm`, siapkan preset model yang dipilih dan perhatikan kebutuhan perangkat keras. GPU disarankan untuk VLM; standard adalah default pada CPU.
+Sesuaikan backend, bahasa, dan ukuran model dengan pesan error Docling serta opsi `--help`. Setelah lengkap, atur `DOCLING_ARTIFACTS_PATH=./models/docling`. Jangan mengarahkannya ke subfolder `RapidOcr`. Untuk VLM, pilih preset AI Vision atau `DOCLING_PIPELINE=vlm` pada preset custom, siapkan preset model yang dipilih dan perhatikan kebutuhan perangkat keras. GPU disarankan untuk VLM; standard adalah default pada CPU.
 
 ### Uji Docling secara mandiri
 
