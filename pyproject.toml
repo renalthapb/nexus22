@@ -1,3 +1,4 @@
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -29,10 +30,6 @@ docling = [
     "docling[rapidocr,vlm]>=2.156.0,<3",
     "transformers>=5.23.0,<6",
 ]
-dev = [
-    "ruff>=0.9",
-    "pre-commit>=3.7",
-]
 
 [tool.setuptools.packages.find]
 include = ["nexus22*"]
@@ -45,27 +42,3 @@ nexus22 = ["static/*", "tools/*/web/*"]
     "engine/*.md",
     "docs/guides/*.md"
 ]
-
-# --- Tooling -----------------------------------------------------------------
-# Nexus22 code follows a normal, readable Python style. The vendored
-# `tools/blitz/upstream/` tree keeps its original dense formatting and is
-# excluded from linting so updates from upstream stay diff-friendly.
-
-[tool.ruff]
-line-length = 120
-target-version = "py311"
-extend-exclude = ["nexus22/tools/blitz/upstream"]
-
-[tool.ruff.lint]
-# E/F: pyflakes + pycodestyle errors. I: import sorting. UP: pyupgrade.
-select = ["E", "F", "I", "UP", "B"]
-ignore = [
-    "E501",  # line length is advisory; formatter/readability win over a hard cap
-    "B008",  # FastAPI dependency defaults (File(...), Form(...)) are intentional
-]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B011"]
-
-[tool.ruff.format]
-quote-style = "double"

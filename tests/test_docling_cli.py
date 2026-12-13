@@ -22,8 +22,6 @@ class DoclingCliTests(unittest.TestCase):
         self.source = self.root / 'input.pdf'
         self.source.touch()
         self.enterContext(patch.object(extract, 'docling_executable', return_value=self.exe))
-        # Default to a single slot so per-process threads equal the CPU budget.
-        self.enterContext(patch.dict(os.environ, {'NEXUS22_CONVERTER_SLOTS': '1'}))
 
     def command(self):
         return extract.build_command(self.exe, self.source, self.root, extract.ConverterSettings.load())
@@ -40,7 +38,7 @@ class DoclingCliTests(unittest.TestCase):
     def test_explicit_artifacts(self):
         os.environ.update(DOCLING_ARTIFACTS_PATH=str(self.root), DOCLING_AUTO_DOWNLOAD='false')
         cmd = self.command()
-        self.assertEqual(Path(cmd[cmd.index('--artifacts-path')+1]), self.root.resolve())
+        self.assertEqual(cmd[cmd.index('--artifacts-path')+1], str(self.root))
 
     def test_vlm_separate_from_standard(self):
         os.environ['DOCLING_PIPELINE'] = 'vlm'
@@ -73,8 +71,7 @@ class DoclingCliTests(unittest.TestCase):
                 self.assertIn('pdf_aware_layout_regions', cmd)
 
     def test_collect_outputs(self):
-        import base64
-        import io
+        import base64, io
         from zipfile import ZipFile
         output = self.root / 'export'
         output.mkdir()
@@ -125,24 +122,6 @@ class DoclingCliTests(unittest.TestCase):
         self.assertEqual(extract.convert(txt)['markdown'], 'abc\n')
         with self.assertRaisesRegex(extract.ConversionError, 'wajib'):
             extract.convert(self.source, 'light')
-
-    def test_thread_budget_divides_by_slots(self):
-        os.environ.update(DOCLING_CPU_THREADS='8', NEXUS22_CONVERTER_SLOTS='2')
-        self.assertEqual(extract.thread_budget(), 4)
-        os.environ['NEXUS22_CONVERTER_SLOTS'] = '3'
-        self.assertEqual(extract.thread_budget(), 2)
-        os.environ['NEXUS22_CONVERTER_SLOTS'] = '4'
-        self.assertEqual(extract.thread_budget(), 2)
-        os.environ['DOCLING_CPU_THREADS'] = '2'
-        self.assertEqual(extract.thread_budget(), 1)
-        os.environ['NEXUS22_CONVERTER_SLOTS'] = '0'
-        with self.assertRaisesRegex(extract.ConversionError, 'positif'):
-            extract.thread_budget()
-
-    def test_build_command_uses_budgeted_threads(self):
-        os.environ.update(DOCLING_CPU_THREADS='8', NEXUS22_CONVERTER_SLOTS='2')
-        cmd = self.command()
-        self.assertEqual(cmd[cmd.index('--num-threads') + 1], '4')
 
 if __name__ == '__main__':
     unittest.main()

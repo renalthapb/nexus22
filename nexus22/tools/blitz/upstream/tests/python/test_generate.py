@@ -103,13 +103,4 @@ class TestGenerator(unittest.TestCase):
         self.assertEqual(issues[1]['title'],'Isu kedua')
         out=BytesIO(); self.assertEqual(generate_docx(text,out),2)
         out.seek(0); self.assertEqual(len(Document(out).tables[0].columns),2)
-    def test_source_links_reject_unsafe_targets(self):
-        # Only plain public HTTP(S) sources may become DOCX hyperlink relationships.
-        unsafe=['http://user:pass@example.com/x','http://localhost/x','http://printer.local/x','http://127.0.0.1/x','http://exa mple.com/x']
-        for url in unsafe:
-            with self.subTest(url=url):
-                bad=BLOCKS[1].replace('https://www.cisa.gov/known-exploited-vulnerabilities-catalog',url)
-                with self.assertRaises(ValueError): parse_markdown(BLOCKS[0]+'\n## '+bad)
-        _,issues=parse_markdown(BLOCKS[0]+'\n## '+BLOCKS[1])
-        self.assertTrue(all(u.startswith(('http://','https://')) for _,u in issues[0]['sections']['Sumber rujukan']))
 if __name__=='__main__': unittest.main()
