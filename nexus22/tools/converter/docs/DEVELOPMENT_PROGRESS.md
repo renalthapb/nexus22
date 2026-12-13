@@ -234,7 +234,7 @@ Payload base64 menambah penggunaan memori dan ukuran transfer. Untuk dokumen bes
 | 413 | File upload melebihi batas 20 MiB |
 | 415 | Ekstensi input tidak didukung |
 | 422 | File kosong/rusak, format/preset tidak valid, atau Docling gagal menghasilkan hasil |
-| 429 | Dua konversi sedang berjalan; semaphore penuh |
+| 429 | Kuota konversi bersamaan (`NEXUS22_CONVERTER_SLOTS`, default 2) sudah terpakai |
 | 500 | Kegagalan internal atau konfigurasi default tidak valid |
 | 504 | Timeout subprocess |
 

@@ -1,14 +1,13 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
 from io import BytesIO
+from unittest.mock import patch
 
 from docx import Document
 from fastapi.testclient import TestClient
 
 from nexus22.app import app
-
 
 
 class Workflows(unittest.TestCase):
@@ -47,23 +46,21 @@ class Workflows(unittest.TestCase):
         self.assertEqual(oversized.status_code, 413)
         self.assertEqual(self.client.get("/api/example").status_code, 404)
 
-    def test_docx_table_order_and_wrap(self):
+    def test_docx_light_engine_rejected(self):
         document = Document()
         document.add_paragraph("Awal")
         table = document.add_table(rows=2, cols=2)
-        for row, values in zip(table.rows, [("Nama", "Bagian"), ("Dua\nbaris", "A|B")]):
-            for cell, value in zip(row.cells, values):
+        for row, values in zip(table.rows, [("Nama", "Bagian"), ("Dua\nbaris", "A|B")], strict=True):
+            for cell, value in zip(row.cells, values, strict=True):
                 cell.text = value
         document.add_paragraph("Akhir")
         source = BytesIO()
         document.save(source)
-        result = self.client.post("/alat/markdown/convert", data={"engine":"light"},
-                                  files={"file":("uji.docx", source.getvalue())})
-        self.assertEqual(result.status_code, 200)
-        md = result.json()["markdown"]
-        self.assertIn(r"| Dua baris | A\|B |", md)
-        self.assertLess(md.index("Awal"), md.index("| Nama"))
-        self.assertLess(md.index("| Nama"), md.index("Akhir"))
+        result = self.client.post("/alat/markdown/convert", data={"engine": "light"},
+                                  files={"file": ("uji.docx", source.getvalue())})
+        # Converter is Docling-only: the legacy "light" engine must be rejected.
+        self.assertEqual(result.status_code, 422)
+        self.assertIn("wajib", result.json()["detail"])
 
     def test_converter_errors(self):
         for name, data, status in [("empty.txt", b"", 422), ("bad.docx", b"x", 422), ("bad.exe", b"x", 415)]:

@@ -7,8 +7,17 @@ from typing import Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from ...core import Tool, page
-from .extract import (ConversionError, ConversionTimeout, convert as extract, has_docling,
-                      PRESETS, OUTPUT_FORMATS, default_preset, default_outputs)
+from .extract import (
+    OUTPUT_FORMATS,
+    PRESETS,
+    ConversionError,
+    ConversionTimeout,
+    conversion_slots,
+    default_outputs,
+    default_preset,
+    has_docling,
+)
+from .extract import convert as extract
 
 router = APIRouter()
 web = Path(__file__).parent / 'web'
@@ -16,7 +25,7 @@ tool = Tool('markdown', 'Document Converter',
             'Konversi PDF, DOCX, atau TXT ke berbagai format dengan Docling.',
             router, web, 'markdown', 20)
 limit = 20 * 1024**2
-slots = BoundedSemaphore(2)
+slots = BoundedSemaphore(conversion_slots())
 logger = logging.getLogger(__name__)
 
 @router.get('/')
@@ -52,7 +61,7 @@ def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docl
     if file.size and file.size > limit:
         raise HTTPException(413, 'Ukuran maksimum 20 MB.')
     if not slots.acquire(blocking=False):
-        raise HTTPException(429, 'Dua konversi sedang berjalan. Coba lagi setelah salah satunya selesai.')
+        raise HTTPException(429, f'{conversion_slots()} konversi sedang berjalan. Coba lagi setelah salah satunya selesai.')
     try:
         with TemporaryDirectory(prefix='nexus22-') as temp:
             # Preserve safe source stem so archive links and names stay consistent.

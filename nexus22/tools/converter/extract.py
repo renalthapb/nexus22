@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 LOGGER = logging.getLogger(__name__)
 ROOT = next((parent for parent in Path(__file__).resolve().parents
@@ -28,6 +28,22 @@ def docling_executable():
 
 def has_docling():
     return docling_executable().is_file()
+
+
+def conversion_slots():
+    """Maximum simultaneous Docling subprocesses (default 2)."""
+    return positive_int('NEXUS22_CONVERTER_SLOTS', 2)
+
+
+def thread_budget(cpu_threads=None):
+    """Split the configured CPU threads across concurrent conversion slots.
+
+    ``DOCLING_CPU_THREADS`` describes the total CPU budget for the converter,
+    not the per-process allowance. Running two subprocesses with the full
+    value oversubscribes the host and slows both conversions down.
+    """
+    total = positive_int('DOCLING_CPU_THREADS', 4) if cpu_threads is None else cpu_threads
+    return max(1, total // conversion_slots())
 
 
 def choice(key, default, allowed):
@@ -153,7 +169,7 @@ class ConverterSettings:
             ocr=boolean('DOCLING_OCR_ENABLED', True),
             full_page_ocr=boolean('DOCLING_FULL_PAGE_OCR', False),
             device=choice('DOCLING_DEVICE', 'cpu', ('auto', 'cpu', 'cuda', 'mps', 'xpu')),
-            threads=positive_int('DOCLING_CPU_THREADS', 4),
+            threads=thread_budget(),
             artifacts_path=artifacts,
             timeout=positive_int('NEXUS22_CONVERTER_TIMEOUT', 1800),
             log_level=choice('NEXUS22_CONVERTER_LOG_LEVEL', 'info', ('debug', 'info', 'warning', 'error')).upper(),
@@ -378,26 +394,8 @@ def convert(path, engine='auto', settings=None, *, preset=None, outputs=None):
 
 def load_project_env():
     """Standalone worker compatibility; process environment takes precedence."""
-    import re
-    env_file = ROOT / '.env'
-    if not env_file.is_file():
-        return
-    for raw in env_file.read_text(encoding='utf-8-sig').splitlines():
-        line = raw.strip()
-        if not line or line.startswith('#'):
-            continue
-        if line.startswith('export '):
-            line = line[7:].lstrip()
-        key, sep, value = line.partition('=')
-        key = key.strip()
-        if not sep or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key):
-            continue
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
-        elif ' #' in value:
-            value = value.split(' #', 1)[0].rstrip()
-        os.environ.setdefault(key, value)
+    from ..envfile import load_env_file
+    load_env_file(ROOT / '.env')
 
 
 def main(argv=None):

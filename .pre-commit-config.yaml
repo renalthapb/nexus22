@@ -1,0 +1,9 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.20
+    hooks:
+      - id: ruff
+        name: ruff lint
+        args: [--fix]
+        files: ^(nexus22|tests)/
+        exclude: ^nexus22/tools/blitz/upstream/

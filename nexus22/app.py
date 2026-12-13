@@ -1,15 +1,15 @@
+import re
 from html import escape
 from importlib import import_module
 from pathlib import Path
 from pkgutil import iter_modules
-import re
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from . import tools
-from .core import Tool, page
 from .config import load_env_file
+from .core import Tool, page
 
 
 def discover():

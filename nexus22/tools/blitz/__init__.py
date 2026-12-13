@@ -1,11 +1,13 @@
 """Serve the v2.3.0 application through the Nexus22 ASGI server."""
 import io
+import ipaddress
 import os
 from dataclasses import dataclass
 from email.message import Message
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
@@ -64,8 +66,63 @@ class HubHandler(Handler):
             body = body.replace(b"</head>", theme_assets().encode("utf-8") + b"</head>", 1)
         return Response(content=body, status_code=status, headers=self.response_headers(body, mime, extra))
 
+    def json(self, status, data):
+        # Use FastAPI's JSON encoder so Host/Origin rejection stays equivalent to upstream.
+        return JSONResponse(content=data, status_code=status)
+
+    def empty(self, status=403):
+        return Response(status_code=status)
+
+
+def host_allowed(request: Request) -> bool:
+    """Apply the upstream Host policy to FastAPI requests before dispatch.
+
+    The upstream ``valid_host`` guard checks ``self.server.server_port`` and
+    ``allowed_hosts``, which are only populated when Cyber Blitz runs as a
+    standalone HTTP server. In the integrated Nexus22 host we have to perform
+    the same check explicitly, otherwise the only remaining protection is the
+    Origin check on POST.
+    """
+
+    scope_server = request.scope.get("server")
+    scope_port = scope_server[1] if scope_server and len(scope_server) > 1 else None
+    header = request.headers.get("host", "")
+    try:
+        parsed = urlsplit("//" + header)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    try:
+        host = hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return False
+    try:
+        expected = request.url.port
+    except ValueError:
+        expected = None
+    if expected is None:
+        expected = scope_port
+    effective_port = port if port is not None else expected
+    directory = Path(os.getenv("CB_DATA_DIR", "data/cyber-blitz")).resolve()
+    with store_lock:
+        allowed = runtime(directory, expected or 80, os.getenv("CB_ALLOWED_HOSTS", "")).allowed_hosts
+    if host in allowed:
+        return True
+    if host == "localhost":
+        return effective_port in (None, expected)
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return effective_port in (None, expected)
+
 
 def dispatch(request: Request, path: str, body: bytes) -> Response:
+    if not host_allowed(request):
+        return JSONResponse(content={"error": "Host lokal diperlukan."}, status_code=403)
     handler = HubHandler(request, path, body)
     return handler.do_GET() if request.method == "GET" else handler.do_POST()
 
@@ -82,10 +139,12 @@ def get_resource(request: Request, path: str):
 
 @router.post("/{path:path}")
 async def post_resource(request: Request, path: str):
+    if not host_allowed(request):
+        return JSONResponse(content={"error": "Host lokal diperlukan."}, status_code=403)
     limit = 3 * 1024 * 1024 if path == "api/feeds/import" else LIMIT
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
-            return JSONResponse({"error": "Ukuran permintaan melebihi batas."}, status_code=413)
+            return JSONResponse(content={"error": "Ukuran permintaan melebihi batas."}, status_code=413)
         body.extend(chunk)
     return await run_in_threadpool(dispatch, request, path, bytes(body))

@@ -184,6 +184,7 @@ DOCLING_FULL_PAGE_OCR=false
 DOCLING_ARTIFACTS_PATH=
 DOCLING_DEVICE=cpu
 DOCLING_CPU_THREADS=4
+NEXUS22_CONVERTER_SLOTS=2
 NEXUS22_CONVERTER_TIMEOUT=1800
 NEXUS22_CONVERTER_LOG_LEVEL=INFO
 NEXUS22_CONVERTER_DEBUG_ERRORS=false
@@ -209,7 +210,8 @@ NEXUS22_CONVERTER_DEBUG_ERRORS=false
 | `DOCLING_FULL_PAGE_OCR` | Memaksa OCR satu halaman penuh bila OCR aktif. |
 | `DOCLING_ARTIFACTS_PATH` | Direktori induk model; kosong untuk resolusi model otomatis. |
 | `DOCLING_DEVICE` | `cpu`, `auto`, `cuda`, `mps`, atau `xpu`. |
-| `DOCLING_CPU_THREADS` | Jumlah thread model; default 4. |
+| `DOCLING_CPU_THREADS` | Total anggaran thread CPU untuk konverter, default 4. Dibagi otomatis ke setiap konversi bersamaan (lihat `NEXUS22_CONVERTER_SLOTS`); nilai per proses minimal 1. |
+| `NEXUS22_CONVERTER_SLOTS` | Jumlah konversi bersamaan, default 2. Naikkan hanya jika CPU/RAM mencukupi. |
 | `NEXUS22_CONVERTER_TIMEOUT` | Batas waktu subprocess CLI, detik; default 1800. |
 | `NEXUS22_CONVERTER_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`; dua terakhir menggunakan mode CLI quiet. |
 | `NEXUS22_CONVERTER_DEBUG_ERRORS` | Menampilkan potongan diagnostik CLI pada respons error bila diaktifkan. |
@@ -392,8 +394,26 @@ uv run --extra docling python -m unittest discover -s tests -v
 Pengujian modul Cyber Blitz:
 
 ```bash
-uv run --extra docling python -m unittest discover -s nexus22/tools/blitz/upstream/tests/python -v
+cd nexus22/tools/blitz/upstream
+uv run python -m unittest discover -s tests/python -t .
 ```
+
+### Lint dan pre-commit
+
+Pasang tooling pengembangan sekali:
+
+```bash
+uv sync --extra dev
+uv run pre-commit install
+```
+
+Periksa seluruh kode Nexus22 (kode bawaan `tools/blitz/upstream/` dikecualikan):
+
+```bash
+uv run ruff check nexus22 tests
+```
+
+Format opsional: `uv run ruff format nexus22 tests`. Aturan lint didefinisikan pada `[tool.ruff]` di `pyproject.toml`.
 
 ## Pemecahan masalah
 
