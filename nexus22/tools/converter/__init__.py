@@ -33,7 +33,7 @@ tool = Tool('markdown', 'Document Converter',
             'Konversi PDF, DOCX, atau TXT ke berbagai format dengan Docling.',
             router, web, 'markdown', 20)
 limit = 20 * 1024**2
-slots = BoundedSemaphore(conversion_slots())
+slots = BoundedSemaphore(2)
 logger = logging.getLogger(__name__)
 
 @router.get('/')
@@ -69,7 +69,7 @@ def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docl
     if file.size and file.size > limit:
         raise HTTPException(413, 'Ukuran maksimum 20 MB.')
     if not slots.acquire(blocking=False):
-        raise HTTPException(429, f'{conversion_slots()} konversi sedang berjalan. Coba lagi setelah salah satunya selesai.')
+        raise HTTPException(429, 'Dua konversi sedang berjalan. Coba lagi setelah salah satunya selesai.')
     try:
         with TemporaryDirectory(prefix='nexus22-') as temp:
             # Preserve safe source stem so archive links and names stay consistent.

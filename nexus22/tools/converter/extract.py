@@ -385,7 +385,7 @@ class ConverterSettings:
             ocr=boolean('DOCLING_OCR_ENABLED', True),
             full_page_ocr=boolean('DOCLING_FULL_PAGE_OCR', False),
             device=choice('DOCLING_DEVICE', 'cpu', ('auto', 'cpu', 'cuda', 'mps', 'xpu')),
-            threads=thread_budget(),
+            threads=positive_int('DOCLING_CPU_THREADS', 4),
             artifacts_path=artifacts,
             timeout=positive_int('NEXUS22_CONVERTER_TIMEOUT', 1800),
             log_level=choice('NEXUS22_CONVERTER_LOG_LEVEL', 'info', ('debug', 'info', 'warning', 'error')).upper(),
@@ -621,8 +621,26 @@ def convert(path, engine='auto', settings=None, *, preset=None, outputs=None, pr
 
 def load_project_env():
     """Standalone worker compatibility; process environment takes precedence."""
-    from ..envfile import load_env_file
-    load_env_file(ROOT / '.env')
+    import re
+    env_file = ROOT / '.env'
+    if not env_file.is_file():
+        return
+    for raw in env_file.read_text(encoding='utf-8-sig').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[7:].lstrip()
+        key, sep, value = line.partition('=')
+        key = key.strip()
+        if not sep or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        elif ' #' in value:
+            value = value.split(' #', 1)[0].rstrip()
+        os.environ.setdefault(key, value)
 
 
 def main(argv=None):

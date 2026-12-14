@@ -22,8 +22,6 @@ class DoclingCliTests(unittest.TestCase):
         self.source = self.root / 'input.pdf'
         self.source.touch()
         self.enterContext(patch.object(extract, 'docling_executable', return_value=self.exe))
-        # Default to a single slot so per-process threads equal the CPU budget.
-        self.enterContext(patch.dict(os.environ, {'NEXUS22_CONVERTER_SLOTS': '1'}))
 
     def command(self):
         return extract.build_command(self.exe, self.source, self.root, extract.ConverterSettings.load())
@@ -40,7 +38,7 @@ class DoclingCliTests(unittest.TestCase):
     def test_explicit_artifacts(self):
         os.environ.update(DOCLING_ARTIFACTS_PATH=str(self.root), DOCLING_AUTO_DOWNLOAD='false')
         cmd = self.command()
-        self.assertEqual(Path(cmd[cmd.index('--artifacts-path')+1]), self.root.resolve())
+        self.assertEqual(cmd[cmd.index('--artifacts-path')+1], str(self.root))
 
     def test_vlm_separate_from_standard(self):
         os.environ['DOCLING_PIPELINE'] = 'vlm'
@@ -73,8 +71,7 @@ class DoclingCliTests(unittest.TestCase):
                 self.assertIn('pdf_aware_layout_regions', cmd)
 
     def test_collect_outputs(self):
-        import base64
-        import io
+        import base64, io
         from zipfile import ZipFile
         output = self.root / 'export'
         output.mkdir()

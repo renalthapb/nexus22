@@ -29,18 +29,6 @@ MONTHS='Januari Februari Maret April Mei Juni Juli Agustus September Oktober Nov
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 
-def safe_source_url(url,context):
-    # Only plain HTTP(S) links may become DOCX hyperlink relationships.
-    # Reject credentials, control/whitespace characters and non-ASCII hosts so a
-    # forged link cannot smuggle an unexpected scheme or external target.
-    require(url.isascii() and not any(c.isspace() or ord(c)<32 for c in url),context+': URL sumber mengandung karakter tidak valid')
-    parts=urlsplit(url)
-    require(parts.scheme in ('http','https') and parts.hostname and parts.username is None and parts.password is None,
-            context+': URL sumber harus HTTP/HTTPS publik tanpa kredensial')
-    require(not parts.hostname.endswith('.local') and parts.hostname not in ('localhost','127.0.0.1','::1'),
-            context+': URL sumber tidak boleh menunjuk ke alamat lokal')
-    return url
-
 def field_map(lines, allowed, context):
     out={}
     for line in lines:
@@ -99,7 +87,7 @@ def parse_markdown(text):
                 for item in bullet_blocks(lines,ctx+' / '+name):
                     mm=re.fullmatch(r'\[(.+?)\]\((https?://[^\s]+)\)',item)
                     require(mm,ctx+': sumber harus [Judul](https://...)'); label,url=mm.groups()
-                    sources.append((label,safe_source_url(url,ctx)))
+                    require(urlsplit(url).hostname,ctx+': URL sumber tidak valid'); sources.append((label,url))
                 data[name]=sources
             elif name=='Rincian kerentanan': data[name]=field_map(lines,VULN,ctx+' / '+name)
             else: data[name]=text_blocks(lines,ctx+' / '+name)
