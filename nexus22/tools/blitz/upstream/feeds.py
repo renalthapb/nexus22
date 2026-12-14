@@ -133,6 +133,9 @@ class FeedChallenge(ValueError):
 class FeedRateLimited(ValueError):
     """The publisher requests that this client stop and retry later."""
 
+class FeedNotFound(ValueError):
+    """The requested feed does not exist or is not active."""
+
 
 class PinnedRequestsAdapter(HTTPAdapter):
     """Requests adapter that connects to a previously validated IP address.
@@ -922,11 +925,17 @@ class FeedStore:
             return {**self.state(),'import':{'added':added,'count':len(items)}}
         finally: self.refresh_lock.release()
 
-    def refresh(self, fetch=None, progress=None):
+    def refresh(self, fetch=None, progress=None, feed_id=None):
         if not self.refresh_lock.acquire(blocking=False): raise ValueError('Pembaruan feed sedang berlangsung.')
         fetch=fetch or fetch_feed
         try:
-            with self.db() as db: feeds=[dict(r) for r in db.execute('SELECT * FROM feeds WHERE is_active=1 ORDER BY id')]
+            with self.db() as db:
+                if feed_id is None:
+                    feeds=[dict(r) for r in db.execute('SELECT * FROM feeds WHERE is_active=1 ORDER BY id')]
+                else:
+                    if type(feed_id) is not int or feed_id<1: raise ValueError('ID feed tidak valid.')
+                    feeds=[dict(r) for r in db.execute('SELECT * FROM feeds WHERE id=? AND is_active=1',(feed_id,))]
+                    if not feeds: raise FeedNotFound('Feed tidak ditemukan atau nonaktif.')
             def load(feed):
                 try:
                     data,base=fetch(feed['url']); return feed,parse_feed(data,base),None,'primary',None

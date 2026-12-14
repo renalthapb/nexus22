@@ -9,7 +9,7 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from feeds import FeedStore, FeedChallenge, FeedRateLimited, MAX_BYTES
+from feeds import FeedStore, FeedChallenge, FeedNotFound, FeedRateLimited, MAX_BYTES
 from tests.python.test_rss_fixtures import RSS, ATOM, fake_parse
 from tests.python.test_feeds import FeedAPITests
 
@@ -118,11 +118,72 @@ class RecoveryStoreTests(unittest.TestCase):
         self.assertEqual(result['articles'][0]['selected_count'], 1)
         self.assertIsNone(result['feeds'][0]['fallback_url'])
 
+    def test_refresh_single_feed_only(self):
+        """Refreshing one feed must not touch the other active sources."""
+        second = self.store.save({'source': 'Second', 'url': 'https://second.example/feed',
+                                  'fallback_url': '', 'is_active': True})['feeds'][1]
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return RSS, url
+
+        result = self.store.refresh(fetch, feed_id=self.feed['id'])
+        self.assertEqual(calls, [self.feed['url']])
+        self.assertEqual(len(result['refresh']['results']), 1)
+        self.assertEqual(result['refresh']['results'][0]['source'], self.feed['source'])
+        feeds = {f['id']: f for f in FeedStore(self.path).state()['feeds']}
+        self.assertEqual(feeds[self.feed['id']]['last_method'], 'primary')
+        self.assertIsNone(feeds[second['id']]['last_checked'])
+
+    def test_refresh_single_feed_keeps_fallback(self):
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            if url == self.feed['url']:
+                raise FeedChallenge('Cloudflare Challenge')
+            return ATOM, url
+
+        result = self.store.refresh(fetch, feed_id=self.feed['id'])
+        self.assertEqual(calls, [self.feed['url'], self.alternative])
+        self.assertEqual(result['refresh']['results'][0]['method'], 'fallback')
+
+    def test_refresh_single_feed_rejects_unknown_or_inactive(self):
+        for bad in (0, -3, self.feed['id'] + 999, 'x', 1.5):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.store.refresh(lambda url: (RSS, url), feed_id=bad)
+        self.store.save({**self.feed, 'is_active': False, 'fallback_url': self.alternative})
+        with self.assertRaises(FeedNotFound):
+            self.store.refresh(lambda url: (RSS, url), feed_id=self.feed['id'])
+
+    def test_refresh_single_feed_progress(self):
+        seen = []
+        self.store.refresh(lambda url: (RSS, url), progress=lambda d, t: seen.append((d, t)),
+                           feed_id=self.feed['id'])
+        self.assertEqual(seen, [(0, 1), (1, 1)])
+
+
 
 class RecoveryAPITests(unittest.TestCase):
     setUp = FeedAPITests.setUp
     tearDown = FeedAPITests.tearDown
     post = FeedAPITests.post
+
+    def test_refresh_single_feed_route(self):
+        feed_id = self.server.feed_store.state()['feeds'][0]['id']
+        with patch('feeds.fetch_feed', return_value=(RSS, 'https://example.org/feed')) as fetch:
+            result = self.post('/api/feeds/refresh', {'id': feed_id})
+            fetch.assert_called_once()
+        self.assertEqual(len(result['refresh']['results']), 1)
+        self.assertEqual(result['feeds'][0]['last_method'], 'primary')
+
+    def test_refresh_single_feed_route_rejects_bad_id(self):
+        for bad in (0, 'abc', 999):
+            with self.subTest(bad=bad):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.post('/api/feeds/refresh', {'id': bad})
+                self.assertEqual(error.exception.code, 400)
 
     def test_import_route(self):
         feed_id = self.server.feed_store.state()['feeds'][0]['id']
