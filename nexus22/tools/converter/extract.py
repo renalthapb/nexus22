@@ -1,19 +1,33 @@
 """Local document conversion using the Docling executable in this environment."""
 import base64
+import codecs
 import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, replace
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 LOGGER = logging.getLogger(__name__)
 ROOT = next((parent for parent in Path(__file__).resolve().parents
              if (parent / 'pyproject.toml').is_file()), Path.cwd())
+
+PROGRESS_RUNNER = Path(__file__).with_name('progress_cli.py')
+PROGRESS_MARKER = '@@nexus22-progress@@'
+PROGRESS_MIN_VERSION = (2, 139, 0)
+ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
+PAGE_BAR = re.compile(r'pages?:?\s*(\d+)%\s*\|[^|\r\n]*\|\s*(\d+)\s*/\s*(\d+)', re.IGNORECASE)
+PAGE_COUNT = re.compile(r'pages\s+(\d+)\s*/\s*(\d+)\s*$', re.IGNORECASE)
+# Stage checkpoints are real pipeline events. Page-based formats report exact
+# pages; formats without pages (DOCX) fall back to these stage milestones.
+PHASE_PROGRESS = {'initialize': 0, 'build': 10, 'assemble': 60, 'enrich': 85}
 
 class ConversionError(ValueError):
     pass
@@ -28,6 +42,208 @@ def docling_executable():
 
 def has_docling():
     return docling_executable().is_file()
+
+
+def docling_progress_supported():
+    """Whether the installed Docling CLI supports ``--progress`` events."""
+    for package in ('docling', 'docling-slim'):
+        try:
+            raw = version(package)
+        except PackageNotFoundError:
+            continue
+        match = re.match(r'(\d+)\.(\d+)\.(\d+)', raw)
+        if match and tuple(int(part) for part in match.groups()) >= PROGRESS_MIN_VERSION:
+            return True
+    return False
+
+
+def parse_page_progress(text):
+    """Return ``(percent, completed, total)`` from a Docling progress segment."""
+    cleaned = ANSI_ESCAPE.sub('', text).strip()
+    match = PAGE_BAR.search(cleaned) or PAGE_COUNT.search(cleaned)
+    if not match:
+        return None
+    if match.re is PAGE_BAR:
+        percent, completed, total = (int(value) for value in match.groups())
+    else:
+        completed, total = (int(value) for value in match.groups())
+        percent = round(completed * 100 / total) if total else 0
+    if total <= 0:
+        return None
+    return min(100, max(0, percent)), completed, total
+
+
+def parse_progress_event(text):
+    """Parse one Docling progress line into a structured event.
+
+    ``progress_cli.py`` writes JSON marker lines through Docling's own
+    ``ProgressPrinter``. The plain page-bar patterns remain as a fallback for
+    Docling versions where the printer could not be patched.
+    """
+    cleaned = ANSI_ESCAPE.sub('', text).strip()
+    marker = cleaned.find(PROGRESS_MARKER)
+    if marker >= 0:
+        try:
+            event = json.loads(cleaned[marker + len(PROGRESS_MARKER):].strip())
+        except ValueError:
+            return None
+        return event if isinstance(event, dict) and event.get('event') else None
+    parsed = parse_page_progress(cleaned)
+    if not parsed:
+        return None
+    _, completed, total = parsed
+    return {'event': 'page_completed', 'completed_pages': completed,
+            'total_pages': total}
+
+
+def _integer(value):
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+class ProgressTracker:
+    """Turn Docling events into a monotonic 0-100 processing percentage.
+
+    Pages own the 0-90 range, enrichment owns 90-99, and the result message
+    completes the scale. Page-based pipelines therefore show exact page
+    progress. DOCX goes through ``SimplePipeline``, which has no page events;
+    for it the visible milestones are the real pipeline phases.
+    """
+
+    def __init__(self, callback):
+        self.callback = callback
+        self.percent = 0.0
+        self.last = None
+
+    def __call__(self, event):
+        key = (event.get('event'), event.get('phase'), event.get('completed_pages'),
+               event.get('total_pages'), event.get('completed_items'),
+               event.get('total_items'))
+        if key == self.last:
+            return
+        self.last = key
+        kind = event.get('event')
+        if kind == 'phase_started':
+            phase = event.get('phase')
+            self._emit(PHASE_PROGRESS.get(phase, 0), stage=phase)
+        elif kind == 'page_completed':
+            total = _integer(event.get('total_pages'))
+            done = _integer(event.get('completed_pages'))
+            if total:
+                self._emit(90 * done / total, kind='pages', completed=done, total=total)
+        elif kind == 'enrichment_progress':
+            total = _integer(event.get('total_items'))
+            done = _integer(event.get('completed_items'))
+            if total:
+                self._emit(90 + 9 * done / total, kind='enrichment',
+                           completed=done, total=total,
+                           label=event.get('label') or 'enrichment')
+        elif kind == 'document_completed':
+            self._emit(100)
+
+    def _emit(self, percent, **fields):
+        percent = max(self.percent, min(100.0, float(percent)))
+        self.percent = percent
+        self.callback(percent, **fields)
+
+
+def pdf_page_count(path):
+    """Best-effort page count for the initial progress event."""
+    if Path(path).suffix.lower() != '.pdf':
+        return None
+    try:
+        import pymupdf
+    except ImportError:
+        try:
+            import fitz as pymupdf
+        except ImportError:
+            return None
+    try:
+        with pymupdf.open(path) as document:
+            return document.page_count
+    except Exception:
+        LOGGER.debug('Unable to read PDF page count', exc_info=True)
+        return None
+
+
+def _pump(stream, chunks, parser=None):
+    """Read one pipe incrementally without waiting for it to fill up.
+
+    ``BufferedReader.read(n)`` may wait for ``n`` bytes on a pipe, which would
+    delay progress until the conversion ends. ``read1`` returns whatever a
+    single raw read produced, so tqdm redraws arrive while Docling works.
+    """
+    decoder = codecs.getincrementaldecoder('utf-8')('replace')
+    buffer = ''
+    while True:
+        try:
+            chunk = stream.read1(4096)
+        except AttributeError:
+            chunk = stream.read(4096)
+        if not chunk:
+            break
+        text = decoder.decode(chunk)
+        if not text:
+            continue
+        chunks.append(text)
+        if parser is None:
+            continue
+        buffer += text
+        # tqdm redraws bars with carriage returns; treat both endings as lines.
+        parts = re.split(r'[\r\n]+', buffer)
+        buffer = parts.pop()
+        for part in parts:
+            parser(part)
+    tail = decoder.decode(b'', final=True)
+    buffer += tail
+    if parser and buffer:
+        parser(buffer)
+
+
+def run_docling_with_progress(cmd, env, cwd, timeout, progress):
+    """Run the Docling CLI through the progress shim and forward its events."""
+    if not PROGRESS_RUNNER.is_file():
+        raise OSError('Docling progress runner tidak ditemukan.')
+    process = subprocess.Popen(
+        [sys.executable, str(PROGRESS_RUNNER), *cmd[1:]], env=env, cwd=cwd,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    stdout, stderr = [], []
+    tracker = ProgressTracker(progress)
+
+    def report(text):
+        event = parse_progress_event(text)
+        if event:
+            tracker(event)
+
+    readers = [Thread(target=_pump, args=(process.stdout, stdout), daemon=True),
+               Thread(target=_pump, args=(process.stderr, stderr, report), daemon=True)]
+    for reader in readers:
+        reader.start()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        process.kill()
+        process.wait()
+        for reader in readers:
+            reader.join(timeout=5)
+        for stream in (process.stdout, process.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        raise ConversionTimeout(f'Konversi melebihi {timeout} detik.') from exc
+    for reader in readers:
+        reader.join(timeout=30)
+    process.stdout.close()
+    process.stderr.close()
+    captured_stderr = ''.join(stderr)
+    captured_stderr = '\n'.join(line for line in captured_stderr.splitlines()
+                                if PROGRESS_MARKER not in line)
+    return subprocess.CompletedProcess(cmd, process.returncode,
+                                       ''.join(stdout), captured_stderr)
 
 
 def conversion_slots():
@@ -184,12 +400,14 @@ class ConverterSettings:
         )
 
 
-def build_command(executable, source, output, settings, outputs=('md',)):
+def build_command(executable, source, output, settings, outputs=('md',), progress=False):
     outputs = validate_outputs(outputs)
     cmd = [str(executable), 'convert', str(source.resolve()),
            '--output', str(output.resolve()), '--device', settings.device,
            '--num-threads', str(settings.threads), '--no-enable-remote-services',
            '--no-allow-external-plugins', '--image-export-mode', settings.image_mode]
+    if progress:
+        cmd += ['--progress']
     for fmt in outputs:
         cmd += ['--to', fmt]
     if 'chunks' in outputs:
@@ -249,7 +467,7 @@ def model_environment(settings):
     return env
 
 
-def convert_with_docling_cli(path, settings=None, outputs=None):
+def convert_with_docling_cli(path, settings=None, outputs=None, progress=None):
     # Preserve legacy callers returning a Markdown string when outputs is omitted.
     legacy = outputs is None
     outputs = validate_outputs(('md',) if legacy else outputs)
@@ -263,13 +481,22 @@ def convert_with_docling_cli(path, settings=None, outputs=None):
                 'auto-download/cache' if settings.auto_download else 'local artifacts',
                 env.get('HF_HOME', '(default cache)'))
     LOGGER.setLevel(settings.log_level)
+    use_progress = progress is not None and docling_progress_supported()
+    if use_progress:
+        env = {**env, 'NO_COLOR': '1', 'PYTHONUNBUFFERED': '1',
+               'PYTHONIOENCODING': 'utf-8'}
     with TemporaryDirectory(prefix='docling-output-') as temp:
         output = Path(temp)
-        cmd = build_command(executable, path, output, settings, outputs)
+        cmd = build_command(executable, path, output, settings, outputs, progress=use_progress)
         LOGGER.info('Docling CLI: %s', cmd)
         try:
-            result = subprocess.run(cmd, env=env, cwd=output, capture_output=True, text=True,
-                                    encoding='utf-8', errors='replace', timeout=settings.timeout)
+            if use_progress:
+                result = run_docling_with_progress(cmd, env, output, settings.timeout, progress)
+            else:
+                result = subprocess.run(cmd, env=env, cwd=output, capture_output=True, text=True,
+                                        encoding='utf-8', errors='replace', timeout=settings.timeout)
+        except ConversionTimeout:
+            raise
         except subprocess.TimeoutExpired as exc:
             raise ConversionTimeout(f'Konversi melebihi {settings.timeout} detik.') from exc
         except OSError as exc:
@@ -344,7 +571,7 @@ def check_docx(path):
         raise ConversionError('Paket DOCX rusak atau formatnya tidak sesuai.') from exc
 
 
-def convert(path, engine='auto', settings=None, *, preset=None, outputs=None):
+def convert(path, engine='auto', settings=None, *, preset=None, outputs=None, progress=None):
     path = Path(path)
     suffix = path.suffix.lower()
     multi = outputs is not None or preset is not None
@@ -385,7 +612,7 @@ def convert(path, engine='auto', settings=None, *, preset=None, outputs=None):
         if suffix == '.docx':
             check_docx(path)
         if multi:
-            return convert_with_docling_cli(path, settings, outputs)
+            return convert_with_docling_cli(path, settings, outputs, progress=progress)
         content = convert_with_docling_cli(path, settings or ConverterSettings.load())
     if not content.strip():
         raise ConversionError('Tidak ada teks yang dapat diekspor.')

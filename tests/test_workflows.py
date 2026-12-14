@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from docx import Document
 from fastapi.testclient import TestClient
 
 from nexus22.app import app
+from nexus22.tools import converter
 
 
 class Workflows(unittest.TestCase):
@@ -67,3 +69,39 @@ class Workflows(unittest.TestCase):
             with self.subTest(name=name):
                 response = self.client.post("/alat/markdown/convert", files={"file":(name,data)})
                 self.assertEqual(response.status_code, status)
+
+    def test_stream_conversion_reports_progress(self):
+        def fake(source, engine='auto', settings=None, *, preset=None, outputs=None, progress=None):
+            progress(50, 1, 2)
+            return {"markdown": "isi", "notes": [], "files": [], "archive": None}
+
+        with patch.object(converter, "extract", side_effect=fake):
+            response = self.client.post("/alat/markdown/convert/stream",
+                                        data={"outputs": "md"},
+                                        files={"file": ("uji.pdf", b"%PDF-1.4")})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/x-ndjson")
+        events = [json.loads(line) for line in response.text.splitlines() if line]
+        self.assertEqual(events[0]["type"], "start")
+        self.assertIn({"type": "progress", "percent": 50, "completed": 1, "total": 2}, events)
+        self.assertEqual(events[-1]["type"], "result")
+        self.assertEqual(events[-1]["result"]["markdown"], "isi")
+
+    def test_stream_txt_round_trip(self):
+        response = self.client.post("/alat/markdown/convert/stream",
+                                    data={"outputs": "md"},
+                                    files={"file": ("uji.txt", b"# Halo\n")})
+        self.assertEqual(response.status_code, 200)
+        events = [json.loads(line) for line in response.text.splitlines() if line]
+        self.assertEqual(events[0]["type"], "start")
+        self.assertEqual(events[-1]["type"], "result")
+        self.assertEqual(events[-1]["result"]["markdown"], "# Halo\n")
+
+    def test_stream_conversion_reports_error(self):
+        with patch.object(converter, "extract", side_effect=converter.ConversionError("gagal")):
+            response = self.client.post("/alat/markdown/convert/stream",
+                                        data={"outputs": "md"},
+                                        files={"file": ("uji.pdf", b"%PDF-1.4")})
+        self.assertEqual(response.status_code, 200)
+        events = [json.loads(line) for line in response.text.splitlines() if line]
+        self.assertEqual(events[-1], {"type": "error", "status": 422, "message": "gagal"})
