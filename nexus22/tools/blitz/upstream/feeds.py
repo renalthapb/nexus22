@@ -5,6 +5,7 @@ import contextlib
 import datetime as dt
 import email.utils
 import ipaddress
+import os
 import socket
 import sqlite3
 import ssl
@@ -27,6 +28,21 @@ from requests.exceptions import (
 from urllib3 import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
+try:
+    from curl_cffi import requests as cffi_requests
+    from curl_cffi.const import CurlOpt
+    from curl_cffi.curl import CurlError as CffiCurlError
+    from curl_cffi.requests.errors import RequestsError as CffiRequestsError
+    CffiError = (CffiRequestsError, CffiCurlError)
+    HAS_CURL_CFFI = True
+except ImportError:
+    cffi_requests = None
+    CurlOpt = None
+    CffiCurlError = None
+    CffiRequestsError = None
+    CffiError = (Exception,)
+    HAS_CURL_CFFI = False
+
 DEFAULT_FEEDS = [
     ('The Hacker News', 'https://feeds.feedburner.com/TheHackersNews'),
     ('Bleeping Computer', 'https://www.bleepingcomputer.com/feed/'),
@@ -43,12 +59,21 @@ MAX_ITEMS = 100
 SOCKET_TIMEOUT = 10
 FETCH_DEADLINE = 30
 UTC = dt.timezone.utc
-USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36'
 FEED_HEADERS = {
     'User-Agent': USER_AGENT,
     'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1',
     'Accept-Encoding': 'gzip, identity',
     'Connection': 'close',
+}
+
+# Header untuk jalur browser TLS impersonation (HTTP/2 native, tanpa Connection: close).
+# Gunakan alias "chrome" (target Chrome terbaru yang didukung curl-cffi) agar fingerprint
+# tidak cepat usang; target versi lama seperti chrome136 sudah ditolak Cloudflare.
+BROWSER_IMPERSONATE = 'chrome'
+BROWSER_FEED_HEADERS = {
+    'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
 }
 
 
@@ -153,11 +178,120 @@ def _new_pinned_session(hostname, ip, port, scheme):
     return session
 
 
+def _is_cloudflare_block(status, headers):
+    server_header = headers.get('Server', '').lower()
+    cf_mitigated = headers.get('cf-mitigated', '').strip().lower()
+    if cf_mitigated == 'challenge':
+        return True
+    if status in (403, 503) and 'cloudflare' in server_header:
+        return True
+    return False
+
+
+def _optional_cf_clearance_headers(hostname):
+    """Baca cookie cf_clearance opsional dari environment jika host adalah HackRead.
+
+    Cookie hanya dikirim ke domain yang cocok agar tidak bocor ke origin lain saat redirect.
+    """
+    if hostname not in ('hackread.com', 'www.hackread.com'):
+        return {}, {}
+    clearance = os.environ.get('BLITZ_HACKREAD_CF_CLEARANCE', '').strip()
+    custom_ua = os.environ.get('BLITZ_HACKREAD_USER_AGENT', '').strip()
+    if not clearance:
+        return {}, {}
+    headers = {'User-Agent': custom_ua} if custom_ua else {}
+    cookies = {'cf_clearance': clearance}
+    return headers, cookies
+
+
+def _fetch_cffi_hop(url, parsed, ip, port, remaining):
+    """Ambil satu hop menggunakan curl_cffi dengan DNS pinning (CURLOPT_RESOLVE)."""
+    if not HAS_CURL_CFFI:
+        raise FeedChallenge(
+            'Cloudflare Challenge: sumber memblokir client standar. '
+            'Pasang curl-cffi (pip install curl-cffi) untuk mengaktifkan browser TLS impersonation.'
+        )
+
+    formatted_ip = f'[{ip}]' if ':' in ip else ip
+    resolve_rule = [f'{parsed.hostname}:{port}:{formatted_ip}']
+    extra_headers, cookies = _optional_cf_clearance_headers(parsed.hostname)
+    headers = {
+        **BROWSER_FEED_HEADERS,
+        'Referer': f'{parsed.scheme}://{parsed.hostname}/',
+        **extra_headers,
+    }
+
+    session = cffi_requests.Session(
+        impersonate=BROWSER_IMPERSONATE,
+        curl_options={CurlOpt.RESOLVE: resolve_rule},
+    )
+    session.trust_env = False
+    try:
+        response = session.get(
+            url,
+            headers=headers,
+            cookies=cookies or None,
+            allow_redirects=False,
+            stream=True,
+            timeout=min(SOCKET_TIMEOUT, remaining),
+            verify=True,
+        )
+        return session, response
+    except Exception:
+        session.close()
+        raise
+
+
+def _read_bounded_payload(response, deadline, url, is_cffi=False):
+    """Validasi header & baca body respons dengan batas ketat MAX_BYTES dan deadline."""
+    response_headers = response.headers
+    content_type = response_headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
+    content_encoding = response_headers.get('Content-Encoding', 'identity').strip().lower()
+    allowed_encodings = ('identity', 'gzip', 'br', 'zstd', '') if is_cffi else ('identity', 'gzip', '')
+    if content_encoding not in allowed_encodings:
+        raise ValueError('Encoding respons tidak didukung: ' + content_encoding)
+
+    length = response_headers.get('Content-Length')
+    if length:
+        try:
+            if int(length) > MAX_BYTES:
+                raise ValueError('Feed melebihi 2 MB.')
+        except ValueError as exc:
+            if str(exc) == 'Feed melebihi 2 MB.':
+                raise
+            raise ValueError('Content-Length respons tidak valid.') from exc
+
+    data = bytearray()
+    chunks = response.iter_content() if is_cffi else response.iter_content(chunk_size=65536)
+    for chunk in chunks:
+        if time.monotonic() > deadline:
+            raise TimeoutError('Waktu unduh habis.')
+        if not chunk:
+            continue
+        data.extend(chunk)
+        if len(data) > MAX_BYTES:
+            raise ValueError('Feed setelah dekompresi melebihi 2 MB.')
+
+    raw = bytes(data)
+    if content_type == 'text/html':
+        try:
+            parse_feed(raw, url)
+        except Exception as exc:
+            raise ValueError('Sumber mengembalikan HTML atau XML tidak valid, bukan RSS/Atom.') from exc
+    return raw
+
+
 def fetch_feed(url):
-    """Fetch one public feed using Requests while pinning validated DNS results."""
+    """Fetch one public feed using Requests while pinning validated DNS results.
+
+    Falls back to curl_cffi browser TLS impersonation (still pinned to the
+    validated IP) when Cloudflare blocks the standard Python TLS fingerprint.
+    """
     deadline = time.monotonic() + FETCH_DEADLINE
     retries = 0
     redirects = 0
+    force_browser_tls = False
+
     while True:
         url = web_url(url)
         parsed = urlsplit(url)
@@ -171,15 +305,29 @@ def fetch_feed(url):
         if parsed.port is not None:
             host_header += f':{parsed.port}'
         headers = {**FEED_HEADERS, 'Host': host_header}
+
         response = None
         session = None
+        used_cffi = False
         last_error = None
+        pinned_ip = None
 
         # Try each public address returned by the system resolver, preserving its order.
         for ip in ips:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError('Waktu unduh habis.')
+
+            if force_browser_tls:
+                try:
+                    session, response = _fetch_cffi_hop(url, parsed, ip, port, remaining)
+                    used_cffi = True
+                    pinned_ip = ip
+                    break
+                except CffiError as exc:
+                    last_error = exc
+                    continue
+
             candidate = _new_pinned_session(parsed.hostname, ip, port, parsed.scheme)
             try:
                 response = candidate.get(
@@ -191,6 +339,7 @@ def fetch_feed(url):
                     verify=True,
                 )
                 session = candidate
+                pinned_ip = ip
                 break
             except RequestException as exc:
                 last_error = exc
@@ -209,8 +358,30 @@ def fetch_feed(url):
                 raise FeedRateLimited('HTTP 429: sumber membatasi laju akses. Tunggu sebelum memperbarui kembali.')
             if status in (502, 503, 504) and retry_after:
                 raise FeedRateLimited(f'HTTP {status}: sumber meminta penundaan akses (Retry-After).')
+
+            # Jika jalur standar terkena Cloudflare challenge/403, eskalasi hop ini ke browser TLS
+            if not used_cffi and _is_cloudflare_block(status, response_headers):
+                response.close()
+                session.close()
+                response = None
+                session = None
+
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('Waktu unduh habis.')
+
+                session, response = _fetch_cffi_hop(url, parsed, pinned_ip, port, remaining)
+                used_cffi = True
+                force_browser_tls = True  # Pertahankan browser TLS untuk hop redirect berikutnya
+                status = response.status_code
+                response_headers = response.headers
+                retry_after = response_headers.get('Retry-After')
+                server_header = response_headers.get('Server', '').lower()
+
             if response_headers.get('cf-mitigated', '').strip().lower() == 'challenge':
-                raise FeedChallenge('Cloudflare Challenge: sumber mengembalikan halaman verifikasi, bukan RSS/Atom.')
+                raise FeedChallenge(
+                    'Cloudflare Challenge: sumber mengembalikan halaman verifikasi JS/Turnstile, bukan RSS/Atom.'
+                )
 
             if status in (301, 302, 303, 307, 308):
                 location = response_headers.get('Location')
@@ -229,44 +400,16 @@ def fetch_feed(url):
 
             if status != 200:
                 if status in (403, 503) and 'cloudflare' in server_header:
-                    raise ValueError(f'HTTP {status} melalui Cloudflare; akses feed ditolak atau dibatasi (challenge belum terkonfirmasi).')
+                    raise FeedChallenge(
+                        f'HTTP {status} melalui Cloudflare; akses feed ditolak atau dibatasi (challenge).'
+                    )
                 raise ValueError(f'HTTP {status}')
 
-            content_type = response_headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
-            content_encoding = response_headers.get('Content-Encoding', 'identity').strip().lower()
-            if content_encoding not in ('identity', 'gzip', ''):
-                raise ValueError('Encoding respons tidak didukung: ' + content_encoding)
-            length = response_headers.get('Content-Length')
-            if length:
-                try:
-                    if int(length) > MAX_BYTES:
-                        raise ValueError('Feed melebihi 2 MB.')
-                except ValueError as exc:
-                    if str(exc) == 'Feed melebihi 2 MB.':
-                        raise
-                    raise ValueError('Content-Length respons tidak valid.') from exc
-
-            # requests/urllib3 decodes gzip in iter_content. Bound the decoded payload
-            # so a small compressed response cannot expand without limit.
-            data = bytearray()
-            for chunk in response.iter_content(chunk_size=65536):
-                if time.monotonic() > deadline:
-                    raise TimeoutError('Waktu unduh habis.')
-                if not chunk:
-                    continue
-                data.extend(chunk)
-                if len(data) > MAX_BYTES:
-                    raise ValueError('Feed setelah dekompresi melebihi 2 MB.')
-
-            raw = bytes(data)
-            if content_type == 'text/html':
-                try:
-                    parse_feed(raw, url)
-                except Exception as exc:
-                    raise ValueError('Sumber mengembalikan HTML atau XML tidak valid, bukan RSS/Atom.') from exc
+            raw = _read_bounded_payload(response, deadline, url, is_cffi=used_cffi)
             return raw, url
         finally:
-            response.close()
+            if response is not None:
+                response.close()
             if session is not None:
                 session.close()
 

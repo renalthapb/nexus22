@@ -13,7 +13,25 @@ from feeds import FeedStore, FeedChallenge, FeedRateLimited, fetch_feed, MAX_BYT
 from requests.exceptions import SSLError as RequestsSSLError
 from tests.python.test_rss_fixtures import RSS, fake_parse
 
-UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36'
+
+
+class StubResponse:
+    def __init__(self, status, body, headers):
+        self.status_code = status
+        self.headers = headers
+        self.body = body
+
+    def iter_content(self, chunk_size=None):
+        yield self.body
+
+    def close(self):
+        pass
+
+
+class StubSession:
+    def close(self):
+        pass
 
 
 def setUpModule():
@@ -57,6 +75,11 @@ class FeedHandler(BaseHTTPRequestHandler):
         if path == '/cloudflare-forbidden':
             self.server_version = 'cloudflare'
             return self.send_body(403, b'forbidden', {'Server': 'cloudflare'})
+        if path == '/cf-once':
+            if count == 1:
+                self.server_version = 'cloudflare'
+                return self.send_body(403, b'forbidden', {'Server': 'cloudflare'})
+            return self.send_body(200, RSS, {'Content-Type': 'application/rss+xml'})
         if path == '/retry':
             if count == 1:
                 return self.send_body(502, b'gateway error')
@@ -160,11 +183,31 @@ class HTTPTests(unittest.TestCase):
     def test_challenge_not_retried(self):
         with self.assertRaises(FeedChallenge):
             self.fetch('/challenge')
-        self.assertEqual(len(self.server.calls), 1)
+        # One standard request, plus at most one browser-TLS escalation.
+        self.assertEqual(len(self.server.calls), 2 if feeds.HAS_CURL_CFFI else 1)
 
-    def test_cloudflare_server_without_challenge_is_not_mislabeled(self):
-        with self.assertRaisesRegex(ValueError, 'belum terkonfirmasi'):
-            self.fetch('/cloudflare-forbidden')
+    def test_cloudflare_403_falls_back_to_browser_tls(self):
+        calls = []
+
+        def cffi_hop(url, parsed, ip, port, remaining):
+            calls.append((url, parsed.hostname, ip, port))
+            return StubSession(), StubResponse(200, RSS, {'Content-Type': 'application/rss+xml'})
+
+        with patch('feeds._fetch_cffi_hop', side_effect=cffi_hop):
+            self.assertEqual(self.fetch('/cloudflare-forbidden')[0], RSS)
+        self.assertEqual(calls, [(f'http://feed.example:{self.port}/cloudflare-forbidden', 'feed.example', '127.0.0.1', self.port)])
+
+    @unittest.skipUnless(feeds.HAS_CURL_CFFI, 'curl-cffi tidak terpasang')
+    def test_real_browser_tls_fallback_is_pinned(self):
+        self.assertEqual(self.fetch('/cf-once')[0], RSS)
+        self.assertEqual(len(self.server.calls), 2)
+        self.assertEqual(self.server.calls[1][1]['Host'], f'feed.example:{self.port}')
+
+    def test_cf_clearance_is_scoped_to_hackread(self):
+        with patch.dict(os.environ, {'BLITZ_HACKREAD_CF_CLEARANCE': 'clearance-token'}):
+            self.assertEqual(feeds._optional_cf_clearance_headers('example.org'), ({}, {}))
+            _, cookies = feeds._optional_cf_clearance_headers('www.hackread.com')
+            self.assertEqual(cookies, {'cf_clearance': 'clearance-token'})
 
     def test_html_challenge_rejected(self):
         with self.assertRaisesRegex(ValueError, 'HTML'):
