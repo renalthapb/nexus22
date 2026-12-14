@@ -8,8 +8,8 @@
 | Modul | Document Converter, package `nexus22.tools.converter` |
 | Repository | https://github.com/renalthapb/nexus22 |
 | Lokasi dokumen | `nexus22/tools/converter/docs/DEVELOPMENT_PROGRESS.md` |
-| Periode pengembangan yang dirangkum | 7–10 Desember 2026 |
-| Pembaruan dokumen | 10 Desember 2026 |
+| Periode pengembangan yang dirangkum | 7–14 Desember 2026 |
+| Pembaruan dokumen | 14 Desember 2026 |
 | Endpoint tetap | `/alat/markdown/` |
 | Bahasa dokumentasi | Bahasa Indonesia; istilah teknis dipertahankan |
 
@@ -21,7 +21,7 @@ Keputusan utama: PDF dan DOCX menggunakan **Docling CLI** dari virtual environme
 
 ### 1.1 Status implementasi dan tingkat verifikasi
 
-| Area | Status per 10 Desember 2026 | Bukti / batas verifikasi |
+| Area | Status per 14 Desember 2026 | Bukti / batas verifikasi |
 | --- | --- | --- |
 | Docling CLI, RapidOCR, konfigurasi model | Baseline ada di `main` | Source GitHub diperiksa; masalah model OCR sebelumnya teridentifikasi. |
 | Preset dan output multi-format | Backend lokal terkonfirmasi | Pengguna mengirim respons `/config` dengan 6 preset, 11 format, default `balanced` dan `md,json`. Tidak membuktikan semua ekspor berhasil secara aktual. |
@@ -30,7 +30,8 @@ Keputusan utama: PDF dan DOCX menggunakan **Docling CLI** dari virtual environme
 | Light/Dark/System global | Installer disediakan | `apply_theme.py`; simulasi dan uji installer telah dilaporkan, belum ada konfirmasi produksi. |
 | `NEXUS_HOST` / `NEXUS_PORT` | Perubahan disediakan | Termasuk `apply_update.py`, fallback nama lama; status `.env`/launcher server belum dikonfirmasi. |
 | OCR language | Disediakan pada konfigurasi custom | `DOCLING_OCR_LANGUAGE`; bukan berarti model untuk seluruh bahasa sudah tersedia. |
-| Page range, max pages, antrean job, progress terukur, log ke file | Backlog / perlu verifikasi | Pernah diminta; baseline dan patch yang diperiksa tidak membuktikan seluruh fitur ini sudah tersedia. |
+| Page range, max pages, antrean job, progress per halaman, log ke file | Backlog / perlu verifikasi | Pernah diminta; baseline dan patch yang diperiksa tidak membuktikan seluruh fitur ini sudah tersedia. |
+| Progress bar konversi | Upload dan pemrosesan terukur | Upload memakai byte `XMLHttpRequest`; pemrosesan memakai stream NDJSON dari event `--progress` Docling. Halaman nyata untuk PDF, milestone tahap untuk DOCX. Uji browser dan unit test lulus; konversi Docling aktual belum diuji. |
 
 **Penting:** Branch `main` yang dapat dibaca pada 10 Desember 2026 masih menunjukkan baseline lama (judul `Konverter Markdown`, API `/config` hanya mengembalikan `docling`, dan ekspor MD saja). Jangan menganggap perubahan lokal server sudah di-commit atau di-push. Akses GitHub dalam sesi penyusunan dokumen ini hanya baca. Gunakan working tree aktual sebagai sumber kebenaran untuk pengembangan berikutnya.
 
@@ -75,6 +76,19 @@ Keputusan utama: PDF dan DOCX menggunakan **Docling CLI** dari virtual environme
 - Tema tidak mengubah pipeline Docling, `.env`, data Cyber Blitz, atau kontrak API. Header navy tetap menjadi identitas visual.
 - Penerapan UI refresh dan tema global di server aktual belum dikonfirmasi saat dokumen ini dibuat.
 
+### 2.6 Progress bar konversi — 14 Desember 2026
+
+- Kebutuhan: pengguna ingin melihat garis progres yang terisi dari kiri ke kanan beserta persentase selama upload dan konversi, bukan hanya teks status.
+- Upload: `XMLHttpRequest.upload.onprogress` memberi persentase byte yang terukur dan memetakan tahap upload ke 0–10% dari bar.
+- Pemrosesan: endpoint baru `POST /convert/stream` mengirim NDJSON bertahap (`start`, `progress`, `error`, `result`). Frontend membaca `xhr.responseText` secara inkremental, sehingga bar dapat bergerak selama konversi berlangsung.
+- Sumber progres Docling: `progress_cli.py` menjalankan CLI Docling dengan `--progress`, lalu mengganti `ProgressPrinter` milik Docling agar setiap event (`phase_started`, `page_completed`, `enrichment_progress`, `document_completed`) ditulis sebagai satu baris JSON bertanda. Konversi tetap dilakukan oleh CLI Docling dengan argumen yang sama. Jika patch printer gagal pada versi Docling lain, shim fallback membuat `stderr` tampak seperti terminal agar bar tqdm tetap dapat di-parse.
+- Persentase pemrosesan: `ProgressTracker` memetakan halaman 0–90%, enrichment 90–99%, dan hasil akhir 100%; nilainya monoton sehingga tahap berikutnya tidak menurunkan bar. PDF memakai jumlah halaman Docling yang nyata. DOCX memakai `SimplePipeline` yang tidak mengirim event halaman, sehingga yang ditampilkan adalah milestone tahap pipeline yang nyata (`build` 10%, `assemble` 60%, `enrich` 85%), bukan persentase dari waktu berjalan.
+- Fallback: event `start` membawa flag `progress`. Jika Docling tidak mendukung progress atau input adalah TXT, UI menampilkan bar indeterminate dengan penghitung waktu, bukan persentase palsu.
+- File yang diubah/ditambah: `nexus22/tools/converter/progress_cli.py`, `extract.py` (`ProgressTracker`, parser marker, pembacaan pipe inkremental), `__init__.py` (endpoint stream, event NDJSON), `web/editor.html` (panel progress), dan `web/editor.js` (XHR upload, pembacaan NDJSON, label tahap/halaman).
+- Perubahan API: `POST /convert` tetap tersedia dan tidak berubah untuk klien lama; `POST /convert/stream` bersifat tambahan. Tidak ada job queue persisten; stream terikat pada satu request dan slot konversi.
+- Pengujian: `node --check`, `ruff check`, dan 33 unit test backend lulus. Uji browser lokal dengan konversi TXT berhasil: upload 0→10%, tahap proses, lalu hasil 100% tanpa error console. Uji browser dengan respons NDJSON simulasi menunjukkan bar 10% → 19% → 48% → 87% → 91% → 100% dan label halaman 5/10 serta 10/10. Konversi Docling aktual belum diuji end-to-end karena Docling tidak terpasang di environment pengembangan ini; perilaku `ProgressPrinter` diverifikasi dari source Docling 2.139–2.157 dan diuji dengan paket Docling tiruan.
+- Risiko dan tindak lanjut: patch `ProgressPrinter` bergantung pada API internal Docling dan dibatasi oleh `PROGRESS_MIN_VERSION`; uji dengan Docling terpasang sebelum rilis. Untuk job queue, cancel, dan progress lintas request, endpoint stream perlu diganti atau dilengkapi job ID/status. Jangan menambahkan persentase berbasis waktu.
+
 ## 3. Arsitektur dan struktur proyek
 
 ```text
@@ -115,7 +129,7 @@ nexus22/                              # Root repository
 
 ```mermaid
 flowchart TD
-    A[Browser: pilih dokumen, preset, output] --> B[POST /alat/markdown/convert]
+    A[Browser: pilih dokumen, preset, output] --> B[POST /alat/markdown/convert/stream]
     B --> C[Validasi upload, ekstensi, ukuran dan concurrency]
     C --> D[Temporary directory dan nama file aman]
     D --> E{Jenis dokumen}
@@ -124,12 +138,12 @@ flowchart TD
     E -->|DOCX| H[Validasi ZIP DOCX dan backend native DOCX]
     G --> I[Bangun argumen Docling CLI]
     H --> I
-    I --> J[Subprocess lokal; timeout dan logging]
+    I --> J[Subprocess lokal melalui progress shim; timeout dan logging]
     J --> K[Kumpulkan hasil dan aset]
     F --> K
     K --> L[Validasi format dan batas ukuran hasil]
-    L --> M[JSON response: files, archive, markdown, notes]
-    M --> N[Browser: unduh individual atau ZIP dan edit Markdown]
+    L --> M[NDJSON: start, progress, error, result]
+    M --> N[Browser: progress bar, unduh individual/ZIP, edit Markdown]
 ```
 
 ### 3.2 Komponen dan prinsip implementasi
@@ -142,6 +156,8 @@ flowchart TD
 | `preset_settings(settings, preset)` | Menghasilkan settings efektif untuk PDF tanpa mengubah settings global. |
 | `build_command()` | Membentuk daftar argumen CLI, tanpa shell; flag PDF tidak diterapkan ke DOCX. |
 | `model_environment()` | Menyiapkan cache absolut, mode offline, dan artifact resolution. |
+| `progress_cli.py` | Menjalankan Docling CLI dengan `--progress` dan mengubah event `ProgressPrinter` menjadi baris JSON. |
+| `ProgressTracker` | Memetakan event halaman/tahap/enrichment menjadi persentase pemrosesan monoton. |
 | `convert_with_docling_cli()` | Menjalankan subprocess, timeout, diagnostik model dan pengumpulan hasil. |
 | `collect_outputs()` | Memeriksa file hasil, membatasi ukuran, mengemas aset, menghasilkan payload unduhan. |
 | `convert()` | Routing jenis input, validasi TXT/DOCX, kompatibilitas caller lama. |
@@ -156,7 +172,8 @@ flowchart TD
 | --- | --- | --- |
 | GET | `/alat/markdown/` | Halaman Document Converter |
 | GET | `/alat/markdown/config` | Status Docling, daftar preset, format, default |
-| POST | `/alat/markdown/convert` | Upload dokumen dan konversi |
+| POST | `/alat/markdown/convert` | Upload dokumen dan konversi; respons JSON tunggal (kompatibilitas) |
+| POST | `/alat/markdown/convert/stream` | Upload dokumen dan konversi; event progres NDJSON bertahap |
 | GET | `/alat/markdown/assets/editor.js` | JavaScript converter |
 
 ### 4.2 Konfigurasi frontend
@@ -201,6 +218,23 @@ curl -sS -X POST http://127.0.0.1:8000/alat/markdown/convert \
 ```
 
 Jangan mengirim `outputs` sebagai satu string `md,json` pada request multipart. Bentuk tersebut dipakai untuk `.env`, bukan field berulang API.
+
+`POST /alat/markdown/convert/stream` menerima field yang sama dan mengembalikan `application/x-ndjson`; setiap baris adalah satu objek JSON. Gunakan `curl -N` agar tidak dibuffer:
+
+```bash
+curl -N -X POST http://127.0.0.1:8000/alat/markdown/convert/stream \
+  -F 'file=@document.pdf' -F 'preset=balanced' -F 'outputs=md'
+```
+
+```text
+{"type":"start","filename":"document.md","pages":10,"progress":true}
+{"type":"progress","percent":10.0,"stage":"build"}
+{"type":"progress","percent":45.0,"kind":"pages","completed":5,"total":10}
+{"type":"error","status":422,"message":"..."}
+{"type":"result","result":{...}}
+```
+
+`percent` adalah persentase pemrosesan 0–100; frontend memetakan upload ke 0–10% dan pemrosesan ke 10–95%, lalu 100% saat hasil diterima. `kind` bernilai `pages` atau `enrichment`; `stage` berisi nama tahap pipeline. Jika `progress` bernilai `false`, klien menampilkan indikator indeterminate dan tidak mengarang persentase.
 
 ### 4.4 Response konversi
 
@@ -380,9 +414,10 @@ Jalankan dari root proyek, dengan akun server yang sama dan konfigurasi cache/ar
 
 Desain modern membagi workflow menjadi Source Document, Conversion Preset, Output Formats, Conversion Summary, dan Conversion Results. Pertahankan card/tile yang responsif, radio untuk preset, checkbox untuk output, indikator checked/disabled/focus, output count, dan status pemrosesan. File input tetap diperlukan untuk akses keyboard dan validasi native browser.
 
-Elemen kontrak DOM yang digunakan JavaScript antara lain `form`, `file`, `preset-field`, `presets`, `outputs`, `info`, `convert`, `status`, `result`, `downloads`, `markdown-editor`, `content`, dan `download`. UI refresh juga menggunakan `upload-zone`, `file-name`, `file-meta`, `output-count`, `summary`.
+Elemen kontrak DOM yang digunakan JavaScript antara lain `form`, `file`, `preset-field`, `presets`, `outputs`, `info`, `convert`, `status`, `result`, `downloads`, `markdown-editor`, `content`, dan `download`. UI refresh juga menggunakan `upload-zone`, `file-name`, `file-meta`, `output-count`, `summary`. Progress bar menggunakan `conversion-progress`, `progress-stage`, `progress-label`, `progress-value`, `progress-elapsed`, `progress-bar`, `progress-fill`, dan `progress-note`.
 
 - Preset dinonaktifkan pada DOCX/TXT; output TXT dibatasi.
+- Progress bar menampilkan persentase upload dari `XMLHttpRequest.upload`, lalu persentase pemrosesan dari stream NDJSON `convert/stream`. PDF memakai progress halaman Docling; DOCX memakai milestone tahap pipeline karena `SimplePipeline` tidak mengirim event halaman. Jangan menampilkan persentase berbasis waktu.
 - Gunakan `textContent` saat menampilkan label/nama file yang berasal dari API, bukan memasukkan HTML mentah.
 - Hasil lama dibersihkan saat input berubah; Blob URL dicabut dengan `URL.revokeObjectURL`; revision guard mencegah hasil request lama menimpa pilihan yang sudah berubah.
 - Gunakan `FormData`, pertahankan field `outputs` berulang, dan jangan memecah operasi menjadi request konversi terpisah untuk masing-masing format.
@@ -525,7 +560,7 @@ Prioritas berikut merupakan rekomendasi handover, bukan komitmen jadwal atau kla
 | P0 | Perbaiki regression test usang | Test menegakkan Docling-only, membedakan auto-download/offline, dan tidak mengandalkan model eksternal untuk unit test. |
 | P1 | Validasi UI refresh dan tema global | Semua pilihan dan download berfungsi pada Light/Dark/System, desktop/mobile, tanpa merusak CSP atau Cyber Blitz. |
 | P1 | Advanced settings terkontrol | Opsi bahasa OCR, page range, max pages, dan parameter relevan; whitelist backend, bukan argumen CLI bebas. Validasi support flag versi terpasang. |
-| P1 | Job queue dan status | Job ID, queued/running/completed/failed/canceled, timeout/cancel, ownership dan cleanup. Jangan mengklaim persentase jika CLI tidak memberi progress terukur. |
+| P1 | Job queue dan status | Job ID, queued/running/completed/failed/canceled, timeout/cancel, ownership dan cleanup. Persentase hanya boleh diklaim jika job/CLI memberi progress terukur; stream saat ini terikat pada satu request dan belum mendukung reconnect/cancel. |
 | P1 | Logging file yang terstruktur | File log dengan rotasi, correlation/job ID, waktu proses, error yang aman, tanpa isi dokumen/kredensial. |
 | P2 | Streaming download dan resource limit | Kurangi base64/ZIP in-memory, batasi disk/RAM/concurrency secara nyata, cleanup aman. |
 | P2 | Evaluasi kualitas konversi | Fixture dan metrik untuk tabel, paragraf, heading, reading order, OCR dan gambar. |

@@ -123,5 +123,116 @@ class DoclingCliTests(unittest.TestCase):
         with self.assertRaisesRegex(extract.ConversionError, 'wajib'):
             extract.convert(self.source, 'light')
 
+    def test_thread_budget_divides_by_slots(self):
+        os.environ.update(DOCLING_CPU_THREADS='8', NEXUS22_CONVERTER_SLOTS='2')
+        self.assertEqual(extract.thread_budget(), 4)
+        os.environ['NEXUS22_CONVERTER_SLOTS'] = '3'
+        self.assertEqual(extract.thread_budget(), 2)
+        os.environ['NEXUS22_CONVERTER_SLOTS'] = '4'
+        self.assertEqual(extract.thread_budget(), 2)
+        os.environ['DOCLING_CPU_THREADS'] = '2'
+        self.assertEqual(extract.thread_budget(), 1)
+        os.environ['NEXUS22_CONVERTER_SLOTS'] = '0'
+        with self.assertRaisesRegex(extract.ConversionError, 'positif'):
+            extract.thread_budget()
+
+    def test_build_command_uses_budgeted_threads(self):
+        os.environ.update(DOCLING_CPU_THREADS='8', NEXUS22_CONVERTER_SLOTS='2')
+        cmd = self.command()
+        self.assertEqual(cmd[cmd.index('--num-threads') + 1], '4')
+
+    def test_progress_parsing(self):
+        self.assertEqual(
+            extract.parse_page_progress('  pages:  25%|███       | 3/12 [00:05<00:15,  1.5s/page]'),
+            (25, 3, 12))
+        self.assertEqual(extract.parse_page_progress('\x1b[33m  pages: 100%|██| 12/12\x1b[0m'),
+                         (100, 12, 12))
+        self.assertEqual(extract.parse_page_progress('  pages 4/8'), (50, 4, 8))
+        self.assertIsNone(extract.parse_page_progress('Finished input.pdf: success'))
+        self.assertEqual(extract.parse_progress_event(
+            '@@nexus22-progress@@ {"event": "page_completed", "completed_pages": 2, "total_pages": 4}'),
+            {'event': 'page_completed', 'completed_pages': 2, 'total_pages': 4})
+        self.assertEqual(extract.parse_progress_event('  pages 1/8'),
+                         {'event': 'page_completed', 'completed_pages': 1, 'total_pages': 8})
+
+    def test_progress_command_and_runner(self):
+        runner = self.root / 'runner.py'
+        runner.write_text(
+            "import pathlib, sys\n"
+            "output = pathlib.Path(sys.argv[sys.argv.index('--output') + 1])\n"
+            "print('@@nexus22-progress@@ {\"event\": \"phase_started\", \"phase\": \"build\"}', file=sys.stderr, flush=True)\n"
+            "print('@@nexus22-progress@@ {\"event\": \"page_completed\", \"completed_pages\": 1, \"total_pages\": 2}', file=sys.stderr, flush=True)\n"
+            "print('@@nexus22-progress@@ {\"event\": \"document_completed\", \"status\": \"success\"}', file=sys.stderr, flush=True)\n"
+            "(output / 'input.md').write_text('hasil', encoding='utf-8')\n",
+            encoding='utf-8')
+        seen = []
+        with patch.object(extract, 'docling_progress_supported', return_value=True), \
+                patch.object(extract, 'PROGRESS_RUNNER', runner):
+            result = extract.convert_with_docling_cli(
+                self.source, outputs=('md',),
+                progress=lambda percent, **fields: seen.append((percent, fields)))
+        self.assertEqual(seen, [
+            (10.0, {'stage': 'build'}),
+            (45.0, {'kind': 'pages', 'completed': 1, 'total': 2}),
+            (100.0, {}),
+        ])
+        self.assertEqual(result['markdown'], 'hasil')
+        cmd = extract.build_command(self.exe, self.source, self.root,
+                                    extract.ConverterSettings.load(), ('md',), progress=True)
+        self.assertIn('--progress', cmd)
+
+    def test_progress_tracker_never_regresses(self):
+        seen = []
+        tracker = extract.ProgressTracker(lambda percent, **fields: seen.append(percent))
+        tracker({'event': 'phase_started', 'phase': 'build'})
+        tracker({'event': 'page_completed', 'completed_pages': 9, 'total_pages': 10})
+        tracker({'event': 'phase_started', 'phase': 'assemble'})
+        tracker({'event': 'phase_started', 'phase': 'enrich'})
+        tracker({'event': 'document_completed'})
+        self.assertEqual(seen, [10.0, 81.0, 81.0, 85.0, 100.0])
+        self.assertEqual(seen, sorted(seen))
+
+    def test_progress_runner_emits_markers(self):
+        package = self.root / 'fake-docling'
+        for folder in ('docling', 'docling/utils', 'docling/cli'):
+            (package / folder).mkdir(parents=True, exist_ok=True)
+            (package / folder / '__init__.py').write_text('', encoding='utf-8')
+        (package / 'docling/utils/progress.py').write_text(
+            "import sys, threading\n"
+            "class ProgressPrinter:\n"
+            "    def __init__(self, stream=None):\n"
+            "        self._stream = stream\n"
+            "        self._lock = threading.Lock()\n"
+            "    @property\n"
+            "    def stream(self):\n"
+            "        return self._stream if self._stream is not None else sys.stderr\n"
+            "    @staticmethod\n"
+            "    def is_terminal(stream):\n"
+            "        return stream is not None and stream.isatty()\n"
+            "    def __call__(self, event):\n"
+            "        raise AssertionError('printer was not patched')\n",
+            encoding='utf-8')
+        (package / 'docling/cli/main.py').write_text(
+            "from types import SimpleNamespace\n"
+            "from docling.utils.progress import ProgressPrinter\n"
+            "def app():\n"
+            "    printer = ProgressPrinter()\n"
+            "    printer(SimpleNamespace(kind='phase_started', phase='build'))\n"
+            "    printer(SimpleNamespace(kind='page_completed', completed_pages=2, total_pages=5))\n"
+            "    printer(SimpleNamespace(kind='document_completed', status='success'))\n",
+            encoding='utf-8')
+        env = {**os.environ, 'PYTHONPATH': str(package)}
+        result = subprocess.run(
+            [sys.executable, str(extract.PROGRESS_RUNNER), 'convert'],
+            env=env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = [extract.parse_progress_event(line) for line in result.stderr.splitlines()
+                  if line.startswith(extract.PROGRESS_MARKER)]
+        self.assertEqual(events, [
+            {'event': 'phase_started', 'phase': 'build'},
+            {'event': 'page_completed', 'completed_pages': 2, 'total_pages': 5},
+            {'event': 'document_completed', 'status': 'success'},
+        ])
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,14 +1,31 @@
+import json
 import logging
+import re
 from pathlib import Path
+from queue import Queue
 from tempfile import TemporaryDirectory
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Thread
 from typing import Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from ...core import Tool, page
-from .extract import (ConversionError, ConversionTimeout, convert as extract, has_docling,
-                      PRESETS, OUTPUT_FORMATS, default_preset, default_outputs)
+from .extract import (
+    OUTPUT_FORMATS,
+    PRESETS,
+    ConversionError,
+    ConversionTimeout,
+    conversion_slots,
+    default_outputs,
+    default_preset,
+    docling_progress_supported,
+    has_docling,
+    pdf_page_count,
+    validate_outputs,
+)
+from .extract import convert as extract
 
 router = APIRouter()
 web = Path(__file__).parent / 'web'
@@ -56,8 +73,7 @@ def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docl
     try:
         with TemporaryDirectory(prefix='nexus22-') as temp:
             # Preserve safe source stem so archive links and names stay consistent.
-            import re
-            stem = re.sub(r'[^\w. -]', '_', Path(name).stem).strip(' .')[:100] or 'document'
+            stem = _safe_stem(name)
             source = Path(temp) / (stem + suffix)
             with source.open('wb') as handle:
                 total = 0
@@ -85,3 +101,132 @@ def convert(file: UploadFile = File(...), engine: Literal['auto', 'light', 'docl
                     'engine': 'Pembacaan TXT' if suffix == '.txt' else 'Docling CLI'}
     finally:
         slots.release()
+
+
+def _safe_stem(name):
+    # Preserve safe source stem so archive links and names stay consistent.
+    return re.sub(r'[^\w. -]', '_', Path(name).stem).strip(' .')[:100] or 'document'
+
+
+def _stream_events(source, stem, suffix, engine, preset, selected, worker):
+    events = Queue()
+    outcome = {}
+
+    def report(percent, completed=None, total=None, stage=None, kind=None, label=None):
+        event = {'type': 'progress', 'percent': round(float(percent), 1)}
+        if kind:
+            event['kind'] = kind
+        if stage:
+            event['stage'] = stage
+        if completed is not None:
+            event['completed'] = completed
+        if total:
+            event['total'] = total
+        if label:
+            event['label'] = label
+        events.put(event)
+
+    pages = pdf_page_count(source)
+    start = {'type': 'start', 'filename': stem + '.md',
+             'progress': suffix != '.txt' and has_docling() and docling_progress_supported()}
+    if pages:
+        start['pages'] = pages
+    yield json.dumps(start) + '\n'
+
+    def work():
+        try:
+            outcome['result'] = extract(source, engine, preset=preset, outputs=selected,
+                                        progress=report)
+        except ConversionTimeout as exc:
+            outcome['error'] = (504, str(exc))
+        except ConversionError as exc:
+            outcome['error'] = (422, str(exc))
+        except Exception:
+            logger.exception('Conversion failed')
+            outcome['error'] = (500, 'Konversi gagal. Periksa log server.')
+        finally:
+            events.put(None)
+
+    worker['thread'] = Thread(target=work, daemon=True)
+    worker['thread'].start()
+    while True:
+        event = events.get()
+        if event is None:
+            break
+        yield json.dumps(event, ensure_ascii=False) + '\n'
+
+    if 'error' in outcome:
+        status, message = outcome['error']
+        yield json.dumps({'type': 'error', 'status': status, 'message': message},
+                         ensure_ascii=False) + '\n'
+        return
+    result = outcome['result']
+    payload = {**result, 'filename': stem + '.md',
+               'engine': 'Pembacaan TXT' if suffix == '.txt' else 'Docling CLI'}
+    yield json.dumps({'type': 'result', 'result': payload}, ensure_ascii=False) + '\n'
+
+
+@router.post('/convert/stream')
+def convert_stream(file: UploadFile = File(...),
+                   engine: Literal['auto', 'light', 'docling'] = Form('auto'),
+                   preset: str | None = Form(None), outputs: list[str] | None = Form(None)):
+    name = Path((file.filename or '').replace('\\', '/')).name
+    suffix = Path(name).suffix.lower()
+    if suffix not in {'.pdf', '.docx', '.txt'}:
+        raise HTTPException(415, 'Pilih berkas PDF, DOCX, atau TXT.')
+    if file.size and file.size > limit:
+        raise HTTPException(413, 'Ukuran maksimum 20 MB.')
+    if not slots.acquire(blocking=False):
+        raise HTTPException(429, f'{conversion_slots()} konversi sedang berjalan. '
+                                 'Coba lagi setelah salah satunya selesai.')
+    try:
+        temp = TemporaryDirectory(prefix='nexus22-')
+    except BaseException:
+        slots.release()
+        raise
+    worker = {}
+    try:
+        stem = _safe_stem(name)
+        source = Path(temp.name) / (stem + suffix)
+        with source.open('wb') as handle:
+            total = 0
+            while chunk := file.file.read(1024 * 1024):
+                total += len(chunk)
+                if total > limit:
+                    raise HTTPException(413, 'Ukuran maksimum 20 MB.')
+                handle.write(chunk)
+        if not total:
+            raise HTTPException(422, 'Berkas kosong.')
+        selected = default_outputs() if outputs is None else outputs
+        if suffix == '.txt':
+            if outputs is None:
+                selected = tuple(fmt for fmt in selected if fmt in ('md', 'text')) or ('md',)
+            elif any(fmt not in ('md', 'text') for fmt in selected):
+                raise HTTPException(422, 'TXT hanya mendukung Markdown dan Plain Text.')
+        selected = validate_outputs(selected)
+        chosen_preset = preset or default_preset()
+        if chosen_preset not in PRESETS:
+            raise HTTPException(422, 'Preset konversi tidak dikenal.')
+    except ConversionError as exc:
+        temp.cleanup()
+        slots.release()
+        raise HTTPException(422, str(exc)) from exc
+    except BaseException:
+        temp.cleanup()
+        slots.release()
+        raise
+
+    def finish():
+        # The worker owns the subprocess; wait for it before releasing the slot
+        # and deleting the temporary source, even when the client disconnects.
+        if worker.get('thread'):
+            worker['thread'].join()
+        slots.release()
+        temp.cleanup()
+
+    return StreamingResponse(
+        _stream_events(source, stem, suffix, engine, chosen_preset, selected, worker),
+        media_type='application/x-ndjson',
+        headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
+        background=BackgroundTask(finish),
+    )

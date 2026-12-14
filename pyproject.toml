@@ -20,6 +20,7 @@ dependencies = [
     "requests>=2.34.2,<3",
     "urllib3>=2.2,<3",
     "rss-parser==4.4.1",
+    "curl-cffi>=0.15,<1",
     "rapidocr==3.9.2",
     "opencv-python",
     "onnxruntime",

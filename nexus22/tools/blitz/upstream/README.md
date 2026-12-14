@@ -155,7 +155,7 @@ Panggilan Gemini dilakukan oleh backend sehingga browser tidak memuat SDK AI pih
 
 Aplikasi memisahkan dua pekerjaan:
 
-- **Pengambilan HTTP** (`fetch_feed()` di `feeds.py`): `requests==2.32.5` mengelola permintaan HTTP, header, timeout, redirect, status, dan dekompresi gzip. Adapter khusus menggunakan `urllib3>=2.2,<3` untuk menghubungkan socket ke IP publik yang telah divalidasi, sambil mempertahankan hostname asli untuk header `Host`, TLS SNI, dan verifikasi sertifikat. Proxy dari environment tidak digunakan.
+- **Pengambilan HTTP** (`fetch_feed()` di `feeds.py`): `requests==2.32.5` mengelola permintaan HTTP, header, timeout, redirect, status, dan dekompresi gzip. Adapter khusus menggunakan `urllib3>=2.2,<3` untuk menghubungkan socket ke IP publik yang telah divalidasi, sambil mempertahankan hostname asli untuk header `Host`, TLS SNI, dan verifikasi sertifikat. Proxy dari environment tidak digunakan. Jika Cloudflare menolak fingerprint TLS Python, hop tersebut diulang sekali dengan `curl-cffi` (browser impersonation) yang tetap dipin ke IP hasil validasi melalui `CURLOPT_RESOLVE`.
 - **Parsing XML** (`parse_feed()` di `feeds.py`): `rss-parser==4.4.1`, diimpor sebagai `rss_parser`, mengubah bytes menjadi model bertipe. Parsing menerima RSS 2.0/0.9x, Atom 1.0, dan RSS 1.0 RDF. Aplikasi memberikan `response.content`/bytes agar deklarasi encoding XML tetap dihormati.
 
 Contoh pola integrasi:
@@ -170,6 +170,8 @@ feed = parse(response.content)
 ```
 
 `rss-parser` tidak melakukan fetch sendiri. Karena itu, mengganti parser tidak memperbaiki DNS, TLS, timeout, HTTP 403/429, atau Cloudflare Challenge. Transport Cyber Blitz tetap melakukan validasi URL dan DNS, IP pinning, verifikasi TLS, redirect terbatas, batas ukuran 2 MB, serta deteksi challenge. Dokumentasi package menyatakan deklarasi DTD/entity eksternal ditolak; `test_rss_parser_contract.py` memverifikasi perilaku tersebut ketika package tersedia dan terpasang.
+
+Untuk sumber yang dilindungi Cloudflare, `curl-cffi` dipakai sebagai fallback browser TLS. Cookie `cf_clearance` opsional hanya dibaca dari environment dan hanya dikirim ke `hackread.com`/`www.hackread.com`: `BLITZ_HACKREAD_CF_CLEARANCE` (nilai cookie) dan `BLITZ_HACKREAD_USER_AGENT` (opsional, harus cocok dengan sesi browser yang menghasilkan cookie). Jangan commit nilai cookie tersebut ke repositori.
 
 **Lisensi:** package Python `rss-parser` didistribusikan di bawah GPL-3.0. Tinjau kewajiban lisensi sebelum mendistribusikan atau menggabungkan aplikasi ini di luar penggunaan internal. `requests` menggunakan Apache-2.0. Lihat halaman package dan repositori upstream: [PyPI rss-parser](https://pypi.org/project/rss-parser/) dan [dokumentasi](https://dhvcc.github.io/rss-parser/).
 
