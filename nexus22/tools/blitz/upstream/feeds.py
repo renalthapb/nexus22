@@ -5,6 +5,7 @@ import contextlib
 import datetime as dt
 import email.utils
 import ipaddress
+import json
 import os
 import socket
 import sqlite3
@@ -75,6 +76,14 @@ BROWSER_FEED_HEADERS = {
     'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
     'Accept-Language': 'en-US,en;q=0.9',
 }
+
+# Byparr (atau FlareSolverr) opsional: hanya dipakai sebagai pemberi cookie cf_clearance,
+# bukan pengambil feed. Diaktifkan hanya jika BLITZ_BYPARR_URL diisi, dan hanya untuk host
+# yang lolos validasi alamat publik oleh fetch_feed itu sendiri.
+BYPARR_URL = 'BLITZ_BYPARR_URL'
+BYPARR_TIMEOUT = 75
+BYPARR_MAX_BYTES = 256 * 1024
+BYPARR_ALLOWED_HOSTS = ('hackread.com', 'www.hackread.com')
 
 
 def now():
@@ -204,7 +213,141 @@ def _optional_cf_clearance_headers(hostname):
     return headers, cookies
 
 
-def _fetch_cffi_hop(url, parsed, ip, port, remaining):
+def _byparr_endpoint():
+    """Kembalikan URL endpoint /v1 Byparr yang valid, atau None jika nonaktif."""
+    raw = os.environ.get(BYPARR_URL, '').strip()
+    if not raw:
+        return None
+    try:
+        parsed = urlsplit(raw)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        if parsed.query or parsed.fragment:
+            return None
+        port = parsed.port
+        path = (parsed.path or '').rstrip('/')
+        if not path:
+            path = '/v1'
+        elif path != '/v1':
+            return None
+        netloc = parsed.hostname.lower()
+        if ':' in netloc:
+            netloc = f'[{netloc}]'
+        if port is not None:
+            netloc = f'{netloc}:{port}'
+        return urlunsplit((parsed.scheme, netloc, path, '', ''))
+    except ValueError:
+        return None
+
+
+def _parse_byparr_cookies(solutions, hostname):
+    """Ambil hanya cookie yang sah untuk hostname target dari solusi Byparr.
+
+    ``solution`` pada respons Byparr berupa objek; nilai list juga diterima untuk
+    kompatibilitas dengan beberapa variasi respons FlareSolverr.
+    """
+    if isinstance(solutions, dict):
+        solutions = [solutions]
+    elif not isinstance(solutions, list):
+        return {}
+    cookies = {}
+    for solution in solutions[:5]:
+        if not isinstance(solution, dict):
+            continue
+        for cookie in solution.get('cookies') or []:
+            if not isinstance(cookie, dict):
+                continue
+            name = cookie.get('name')
+            value = cookie.get('value')
+            if not isinstance(name, str) or not name or not isinstance(value, str):
+                continue
+            if len(name) > 128 or len(value) > 4096:
+                continue
+            if any(ord(c) < 32 for c in name + value):
+                continue
+            domain = cookie.get('domain')
+            if isinstance(domain, str) and domain:
+                domain = domain.lstrip('.').lower()
+                if not (hostname == domain or hostname.endswith('.' + domain)):
+                    continue
+            cookies[name] = value
+    return cookies
+
+
+def _byparr_session():
+    """Sesi HTTP khusus ke service Byparr; proxy environment tidak dipakai."""
+    session = requests.Session()
+    session.trust_env = False
+    return session
+
+
+def _solve_with_byparr(page_url, deadline):
+    """Minta Byparr menyelesaikan challenge lalu kembalikan cookie untuk host tersebut.
+
+    Flagship: Byparr tidak pernah dipakai untuk mengambil isi feed. Respons HTML hasil
+    render browser tidak dipakai; hanya cookie yang dikembalikan, dalam bentuk
+    ``returnOnlyCookies`` supaya payload dan waktu proses tetap kecil.
+        """
+    endpoint = _byparr_endpoint()
+    if endpoint is None:
+        return None
+    try:
+        parsed = urlsplit(page_url)
+        if not parsed.hostname or parsed.hostname.lower() not in BYPARR_ALLOWED_HOSTS:
+            return None
+    except ValueError:
+        return None
+
+    remaining = deadline - time.monotonic()
+    timeout = min(BYPARR_TIMEOUT, max(1, remaining))
+    payload = json.dumps({
+        'cmd': 'request.get',
+        'url': page_url,
+        'maxTimeout': int(timeout * 1000),
+        'returnOnlyCookies': True,
+    }).encode('ascii')
+
+    # Koneksi ke Byparr umumnya localhost / jaringan internal. Proxy lingkungan dinonaktifkan
+    # agar request tidak bergantung pada konfigurasi proxy mesin.
+    session = _byparr_session()
+    try:
+        response = session.post(
+            endpoint,
+            data=payload,
+            headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+            stream=True,
+            timeout=(min(5, timeout), timeout),
+            verify=True,
+        )
+        try:
+            if response.status_code != 200:
+                return None
+            buf = bytearray()
+            for chunk in response.iter_content(chunk_size=16384):
+                if time.monotonic() > deadline:
+                    return None
+                buf.extend(chunk)
+                if len(buf) > BYPARR_MAX_BYTES:
+                    return None
+        finally:
+            response.close()
+    except RequestException:
+        return None
+    finally:
+        session.close()
+
+    try:
+        body = json.loads(bytes(buf).decode('utf-8', 'replace'))
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(body, dict) or body.get('status') not in ('ok', 'success'):
+        return None
+    return _parse_byparr_cookies(body.get('solution'), parsed.hostname.lower())
+
+
+def _fetch_cffi_hop(url, parsed, ip, port, remaining, cookies=None, headers_extra=None):
     """Ambil satu hop menggunakan curl_cffi dengan DNS pinning (CURLOPT_RESOLVE)."""
     if not HAS_CURL_CFFI:
         raise FeedChallenge(
@@ -214,12 +357,14 @@ def _fetch_cffi_hop(url, parsed, ip, port, remaining):
 
     formatted_ip = f'[{ip}]' if ':' in ip else ip
     resolve_rule = [f'{parsed.hostname}:{port}:{formatted_ip}']
-    extra_headers, cookies = _optional_cf_clearance_headers(parsed.hostname)
+    inherited_headers, inherited_cookies = _optional_cf_clearance_headers(parsed.hostname)
     headers = {
         **BROWSER_FEED_HEADERS,
         'Referer': f'{parsed.scheme}://{parsed.hostname}/',
-        **extra_headers,
+        **inherited_headers,
+        **(headers_extra or {}),
     }
+    merged_cookies = {**inherited_cookies, **(cookies or {})}
 
     session = cffi_requests.Session(
         impersonate=BROWSER_IMPERSONATE,
@@ -230,7 +375,7 @@ def _fetch_cffi_hop(url, parsed, ip, port, remaining):
         response = session.get(
             url,
             headers=headers,
-            cookies=cookies or None,
+            cookies=merged_cookies or None,
             allow_redirects=False,
             stream=True,
             timeout=min(SOCKET_TIMEOUT, remaining),
@@ -291,6 +436,7 @@ def fetch_feed(url):
     retries = 0
     redirects = 0
     force_browser_tls = False
+    byparr_attempted = False
 
     while True:
         url = web_url(url)
@@ -370,13 +516,49 @@ def fetch_feed(url):
                 if remaining <= 0:
                     raise TimeoutError('Waktu unduh habis.')
 
-                session, response = _fetch_cffi_hop(url, parsed, pinned_ip, port, remaining)
+                try:
+                    session, response = _fetch_cffi_hop(url, parsed, pinned_ip, port, remaining)
+                except CffiError as exc:
+                    raise FeedChallenge(
+                        'Cloudflare Challenge: browser TLS impersonation gagal terhubung ke sumber.'
+                    ) from exc
                 used_cffi = True
                 force_browser_tls = True  # Pertahankan browser TLS untuk hop redirect berikutnya
                 status = response.status_code
                 response_headers = response.headers
                 retry_after = response_headers.get('Retry-After')
                 server_header = response_headers.get('Server', '').lower()
+
+            # Byparr opsional dan hanya untuk host allowlist: Byparr tidak mengambil feed,
+            # ia hanya menyelesaikan challenge lalu cookie-nya dipakai untuk unduhan terpisah
+            # yang tetap di-pin ke IP tervalidasi. Maksimal satu percobaan per fetch_feed.
+            if status != 200 and not byparr_attempted and parsed.hostname in BYPARR_ALLOWED_HOSTS:
+                is_cloudflare = _is_cloudflare_block(status, response_headers)
+                if is_cloudflare:
+                    byparr_attempted = True
+                    cookies = _solve_with_byparr(url, deadline)
+                    if cookies:
+                        response.close()
+                        session.close()
+                        response = None
+                        session = None
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError('Waktu unduh habis.')
+                        try:
+                            session, response = _fetch_cffi_hop(
+                                url, parsed, pinned_ip, port, remaining, cookies=cookies,
+                            )
+                        except CffiError as exc:
+                            raise FeedChallenge(
+                                'Cloudflare Challenge: cookie Byparr diterima tetapi feed masih ditolak.'
+                            ) from exc
+                        used_cffi = True
+                        force_browser_tls = True
+                        status = response.status_code
+                        response_headers = response.headers
+                        retry_after = response_headers.get('Retry-After')
+                        server_header = response_headers.get('Server', '').lower()
 
             if response_headers.get('cf-mitigated', '').strip().lower() == 'challenge':
                 raise FeedChallenge(
