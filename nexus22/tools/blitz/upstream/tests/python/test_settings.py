@@ -126,6 +126,23 @@ class SettingsStoreTests(unittest.TestCase):
             'CON 2026-12-01.docx',
         )
 
+    def test_save_markdown_template_with_optional_cve_section(self):
+        template_path = Path(__file__).resolve().parents[2] / 'engine' / 'template.md'
+        example_path = Path(__file__).resolve().parents[2] / 'engine' / 'contoh.md'
+        template = template_path.read_text(encoding='utf-8')
+        self.assertEqual(self.store.save_document('template', template), template)
+        # CVE section is optional and can be removed cleanly.
+        start = template.index('### Penilaian CVE')
+        end = template.index('### Rekomendasi tindakan')
+        without_cve = template[:start] + template[end:]
+        self.store.save_document('template', without_cve)
+        alias = template.replace('### Penilaian CVE', '### Rincian kerentanan', 1)
+        self.store.save_document('template', alias)
+        example = example_path.read_text(encoding='utf-8')
+        self.store.save_document('example', example)
+        with self.assertRaises(SettingsError):
+            self.store.save_document('template', template.replace('### Rekomendasi tindakan', '### Rekomendasi'))
+
     def test_unknown_setting_keys_are_rejected(self):
         with self.assertRaises(SettingsError):
             self.store.save({'GEMINI_API_KEY': 'do-not-store-this'})

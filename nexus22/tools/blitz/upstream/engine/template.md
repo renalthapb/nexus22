@@ -27,7 +27,7 @@
 ### Analisis
 {{Jelaskan penilaian terhadap perkembangan isu, alasan, dan ketidakpastian.}}
 
-### Rincian kerentanan
+### Penilaian CVE
 - CVE: {{CVE atau belum tersedia}}
 - CVSS: {{skor, versi, atau belum tersedia}}
 - CISA KEV: {{status dan tanggal atau belum diverifikasi}}

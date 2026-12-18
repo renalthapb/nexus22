@@ -14,15 +14,25 @@ from docx.shared import Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 try:
     from . import design as ui
-    from .template_schema import resolve
+    from .template_schema import resolve, TemplateV3
 except ImportError:  # standalone CLI
     import design as ui
-    from template_schema import resolve
+    from template_schema import resolve, TemplateV3
 
 ROOT=Path(__file__).resolve().parent
 ACTIONS={'TANGANI SEGERA':'C00000','TINDAK LANJUT':'E36C09','PANTAU':'2878B5'}
-SECTIONS=['Ringkasan','Perkembangan terkini','Kaitan dengan Indonesia','Analisis','Rincian kerentanan','Rekomendasi tindakan','Sumber rujukan']
+SECTIONS=['Ringkasan','Perkembangan terkini','Kaitan dengan Indonesia','Analisis','Penilaian CVE','Rincian kerentanan','Rekomendasi tindakan','Sumber rujukan']
+CVE_SECTIONS={'Penilaian CVE','Rincian kerentanan'}
+REQUIRED_SECTIONS={'Ringkasan','Perkembangan terkini','Kaitan dengan Indonesia','Analisis','Rekomendasi tindakan','Sumber rujukan'}
 VULN=['CVE','CVSS','CISA KEV','EPSS','Status eksploitasi','Versi perbaikan','Paparan di Indonesia']
+UNKNOWN_VALUES={'', '-', 'belum tersedia', 'belum diverifikasi', 'tidak berlaku', 'tidak ada'}
+SEVERITY={'KRITIS':'C00000','TINGGI':'E36C09','SEDANG':'2878B5','RENDAH':'00A050','TIDAK ADA':'607286','BELUM TERSEDIA':'607286'}
+
+def is_unknown(value):
+    raw=(value or '').strip().lower()
+    if raw in UNKNOWN_VALUES:
+        return True
+    return any(raw.startswith(prefix) for prefix in ('belum tersedia','belum diverifikasi','tidak tersedia','tidak diketahui'))
 DAYS='Senin Selasa Rabu Kamis Jumat Sabtu Minggu'.split()
 MONTHS='Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember'.split()
 
@@ -54,6 +64,70 @@ def bullet_blocks(lines,context):
         else: raise ValueError(f'{context}: gunakan daftar dengan awalan - ')
     require(out and all(out), f'{context}: daftar kosong'); return out
 
+def parse_cvss(value):
+    raw = value.strip()
+    if is_unknown(raw):
+        return None, None
+    m = re.match(r'^\s*(\d+(?:[.,]\d+)?)', raw)
+    if not m:
+        raise ValueError(f'Nilai CVSS tidak valid: {value}')
+    score = float(m.group(1).replace(',', '.'))
+    require(0 <= score <= 10, f'Skor CVSS harus 0-10: {value}')
+    vm = re.search(r'v?\s*(\d+(?:\.\d+)?)', raw[m.end():], re.I)
+    version = vm.group(1) if vm else None
+    if version is not None:
+        require(version in ('2.0', '3.0', '3.1', '4.0'), f'Versi CVSS tidak didukung: {version}')
+    return score, version
+
+
+def parse_epss(value):
+    raw = value.strip()
+    if is_unknown(raw):
+        return None
+    m = re.search(r'(\d+(?:[.,]\d+)?)\s*(%?)', raw)
+    if not m:
+        raise ValueError(f'Nilai EPSS tidak valid: {value}')
+    num = float(m.group(1).replace(',', '.'))
+    if m.group(2) == '%' or num > 1:
+        num = num / 100
+    require(0 <= num <= 1, f'Nilai EPSS harus 0-1 atau 0-100%: {value}')
+    return num
+
+
+def cve_severity(score):
+    if score is None:
+        return 'BELUM TERSEDIA', SEVERITY['BELUM TERSEDIA']
+    if score >= 9.0:
+        label = 'KRITIS'
+    elif score >= 7.0:
+        label = 'TINGGI'
+    elif score >= 4.0:
+        label = 'SEDANG'
+    elif score > 0:
+        label = 'RENDAH'
+    else:
+        label = 'TIDAK ADA'
+    return label, SEVERITY[label]
+
+
+def parse_cve(lines, context):
+    fields = field_map(lines, VULN, context)
+    score, version = parse_cvss(fields['CVSS'])
+    epss = parse_epss(fields['EPSS'])
+    # Tampilkan blok CVE hanya bila sumber menyediakan identitas CVE atau skor CVSS.
+    if is_unknown(fields['CVE']) and score is None:
+        return None
+    label, color = cve_severity(score)
+    return {
+        'fields': fields,
+        'cvss': score,
+        'cvss_version': version,
+        'epss': epss,
+        'severity': label,
+        'severity_color': color,
+    }
+
+
 def parse_markdown(text):
     text=text.replace('\r\n','\n').strip().lstrip('\ufeff')
     require(not re.search(r"\{\{.*?\}\}",text),"Masih ada placeholder {{...}} yang belum diisi.")
@@ -78,6 +152,8 @@ def parse_markdown(text):
         for key in ['Dampak','Eksploitasi','Kaitan Indonesia','Sorotan media','Kebaruan']:
             require(m[key] in ['1','2','3'],ctx+f': {key} harus 1, 2, atau 3'); scores.append(int(m[key]))
         data={}
+        cve=None
+        seen_cve=False
         for name,content in zip(parts[1::2],parts[2::2]):
             name=name.strip(); require(name in SECTIONS and name not in data,ctx+': subjudul asing atau duplikat '+name)
             lines=content.splitlines()
@@ -89,10 +165,14 @@ def parse_markdown(text):
                     require(mm,ctx+': sumber harus [Judul](https://...)'); label,url=mm.groups()
                     require(urlsplit(url).hostname,ctx+': URL sumber tidak valid'); sources.append((label,url))
                 data[name]=sources
-            elif name=='Rincian kerentanan': data[name]=field_map(lines,VULN,ctx+' / '+name)
+            elif name in CVE_SECTIONS:
+                require(not seen_cve, ctx+': bagian CVE/kerentanan duplikat')
+                seen_cve=True
+                cve=parse_cve(lines,ctx+' / '+name)
+                data[name]=cve
             else: data[name]=text_blocks(lines,ctx+' / '+name)
-        require(set(SECTIONS)-{'Rincian kerentanan'}<=set(data),ctx+': bagian wajib belum lengkap')
-        issues.append(dict(title=title,meta=m,scores=scores,total=sum(scores),sections=data))
+        require(REQUIRED_SECTIONS<=set(data),ctx+': bagian wajib belum lengkap')
+        issues.append(dict(title=title,meta=m,scores=scores,total=sum(scores),sections=data,cve=cve))
     issues.sort(key=lambda x:-x['total']) # stable: preserve input order on ties
     return meta,issues
 
@@ -143,7 +223,16 @@ def cellp(cell):
 def generate_docx(markdown,output,template=ROOT/'template.docx'):
     meta,issues=parse_markdown(markdown)
     d=Document(template); body=d.element.body
-    originals, positions=resolve(d)
+    resolved=resolve(d)
+    if isinstance(resolved, TemplateV3):
+        try:
+            from .render_2027 import render_v3
+        except ImportError:
+            from render_2027 import render_v3
+        count=render_v3(d,resolved,meta,issues)
+        d.core_properties.title=f"Cyber Blitz Edisi {meta['Edisi']}"; d.core_properties.subject='Buletin keamanan siber'; d.core_properties.comments=''; d.core_properties.author=''; d.core_properties.last_modified_by=''
+        d.save(output); return count
+    originals, positions=resolved
     proto=[deepcopy(e) for e in originals[:-1]]
     for e in originals[:-1]: body.remove(e)
     emitted=set()
@@ -208,10 +297,11 @@ def generate_docx(markdown,output,template=ROOT/'template.docx'):
         for name,heading,typ in [('Perkembangan terkini',10,'bullet'),('Kaitan dengan Indonesia',12,'text'),('Analisis',14,'text')]:
             para(heading)
             for line in s[name]: plain(para(heading+1),('•  ' if typ=='bullet' else '')+line)
-        if 'Rincian kerentanan' in s:
+        if item.get('cve'):
             para(16); t=table(17)
+            fields=item['cve']['fields']
             for row,label in zip(t.rows,VULN):
-                plain(cellp(row.cells[0]),label,9.5,True,'20365C'); p=plain(cellp(row.cells[1]),s['Rincian kerentanan'][label],9.5,color='222222'); p.paragraph_format.keep_with_next=False
+                plain(cellp(row.cells[0]),label,9.5,True,'20365C'); p=plain(cellp(row.cells[1]),fields[label],9.5,color='222222'); p.paragraph_format.keep_with_next=False
                 row.cells[0].paragraphs[0].paragraph_format.keep_with_next=False
                 for c in row.cells: c.paragraphs[0].paragraph_format.space_after=Pt(0)
         para(18)

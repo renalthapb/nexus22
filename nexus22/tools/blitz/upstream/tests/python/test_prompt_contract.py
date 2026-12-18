@@ -39,6 +39,20 @@ class PromptContractTests(unittest.TestCase):
         self.assertNotIn("Isi 1–6 isu", guide)
 
 
+    def test_cve_and_flow_template_contract(self):
+        prompt = (ROOT / 'engine' / 'prompt_ai.md').read_text(encoding='utf-8')
+        template = (ROOT / 'engine' / 'template.md').read_text(encoding='utf-8')
+        sample = (ROOT / 'engine' / 'contoh.md').read_text(encoding='utf-8')
+        guide = (ROOT / 'static' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('Penilaian CVE', prompt)
+        self.assertIn('nilai CVE atau CVSS', prompt)
+        self.assertIn('CVSS', prompt)
+        self.assertIn('### Penilaian CVE', template)
+        self.assertNotIn('### Rincian kerentanan', template)
+        self.assertIn('### Penilaian CVE', sample)
+        self.assertIn('Penilaian CVE', guide)
+        self.assertIn('Rincian kerentanan', guide)
+
     def test_gemini_api_generation_ui_and_flow_contract(self):
         html = (ROOT / 'static' / 'index.html').read_text(encoding='utf-8')
         script = (ROOT / 'static' / 'feeds.js').read_text(encoding='utf-8')

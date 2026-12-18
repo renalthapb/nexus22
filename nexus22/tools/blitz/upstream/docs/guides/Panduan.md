@@ -1,12 +1,12 @@
 # Panduan Generate Cyber Blitz
 
-**Markdown ke DOCX | Web Generator v2.2.0, Skema template 2**
+**Markdown ke DOCX | Web Generator v2.3.0, Skema template 3 (alir)**
 
 Panduan untuk pengguna, analis, dan pengembang aplikasi.
 
 ## 1. Persiapan dan cara menjalankan
 
-Generator mengubah konten Markdown terstruktur menjadi dokumen Word dengan desain Cyber Blitz. Nomor isu, sorotan utama, daftar isu, skor prioritas, tabel kerentanan, navigasi, header, footer, dan panduan membaca dibentuk otomatis. Konversi dilakukan secara lokal tanpa API AI, internet, Microsoft Word, atau LibreOffice.
+Generator mengubah konten Markdown terstruktur menjadi dokumen Word dengan desain Cyber Blitz. Nomor isu, sorotan utama, daftar isu, skor prioritas, tabel Penilaian CVE, navigasi, header, footer, dan panduan membaca dibentuk otomatis. Teks mengalir pada paragraf dan tabel Word normal sehingga isu panjang dapat berpindah halaman tanpa terpotong. Jumlah isu minimal satu dan tidak dibatasi. Konversi dilakukan secara lokal tanpa API AI, internet, Microsoft Word, atau LibreOffice.
 
 ### Persiapan
 - Ekstrak `Cyber_Blitz_Markdown_to_DOCX.zip` dan buka terminal pada folder `cyber_blitz_template`.
@@ -41,7 +41,7 @@ python generate.py edisi.md -o Cyber-Blitz.docx
 
 ## 2. Format Markdown yang wajib diikuti
 
-Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; hapus seluruh bagian Rincian kerentanan bila tidak relevan. Untuk isu berikutnya, gandakan blok mulai dari `##` hingga Sumber rujukan. Metadata edisi hanya ditulis sekali.
+Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; hapus seluruh bagian `### Penilaian CVE` bila isu tidak membahas kerentanan atau data CVE/CVSS tidak tersedia. Untuk isu berikutnya, gandakan blok mulai dari `##` hingga Sumber rujukan. Metadata edisi hanya ditulis sekali. Alias lama `### Rincian kerentanan` masih diterima, tetapi template memakai `### Penilaian CVE`.
 
 ```markdown
 # Cyber Blitz
@@ -73,7 +73,7 @@ Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; ha
 ### Analisis
 {{Jelaskan penilaian terhadap perkembangan isu, alasan, dan ketidakpastian.}}
 
-### Rincian kerentanan
+### Penilaian CVE
 - CVE: {{CVE atau belum tersedia}}
 - CVSS: {{skor, versi, atau belum tersedia}}
 - CISA KEV: {{status dan tanggal atau belum diverifikasi}}
@@ -102,7 +102,7 @@ Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; ha
 | Cakupan | INDONESIA, ASIA, atau GLOBAL. |
 | Bagian naratif | Paragraf biasa; saran 1–2 paragraf per bagian. |
 | Daftar dan rujukan | Awalan `- `; sumber `[Judul](https://alamat)`. |
-| Rincian kerentanan | Opsional; jika ada, ketujuh kolom wajib diisi. |
+| Penilaian CVE | Opsional; jika ada dan membahas kerentanan dengan data CVE/CVSS, ketujuh kolom wajib diisi dan bagian dirender. Jika data CVE/CVSS belum tersedia, bagian dihapus dari DOCX. |
 
 Dukungan format inline: `**tebal**`, `*miring*`, dan backtick untuk kode. Gambar, HTML, tabel bebas, daftar bertingkat, dan sintaks Markdown lain tidak didukung. Jangan mengubah nama kolom atau subjudul. Gunakan “Belum tersedia” atau “Belum diverifikasi” untuk informasi yang belum diketahui.
 
@@ -123,7 +123,10 @@ Isi masing-masing aspek dengan angka 1, 2, atau 3 sesuai bukti.
 | Sorotan media | Media siber khusus | Media internasional luas | Media nasional atau media sosial Indonesia |
 | Kebaruan | Pengulangan isu lama | Perkembangan isu sebelumnya | Informasi baru dalam 48 jam |
 
-**Total otomatis:** 13–15 SANGAT TINGGI; 10–12 TINGGI; 5–9 SEDANG. Isu diurutkan dari skor terbesar; skor sama mengikuti urutan input. Hingga tiga isu teratas menjadi Sorotan Utama; seluruh isu tetap dimuat dalam Daftar Isu dan Pembahasan. Arahan tindakan ditentukan analis secara terpisah dari skor.
+**Total otomatis:** 13-15 SANGAT TINGGI; 10-12 TINGGI; 5-9 SEDANG. Isu diurutkan dari skor terbesar; skor sama mengikuti urutan input. Hingga tiga isu teratas menjadi Sorotan Utama; seluruh isu tetap dimuat dalam Daftar Isu dan Pembahasan. Arahan tindakan ditentukan analis secara terpisah dari skor.
+
+### Penilaian CVE
+Penilaian CVE terpisah dari lima aspek prioritas. Blok hanya ditampilkan bila isu membahas kerentanan dan sumber menyediakan identitas CVE atau skor CVSS. Label keparahan diturunkan dari skor CVSS: 9.0-10.0 KRITIS, 7.0-8.9 TINGGI, 4.0-6.9 SEDANG, 0.1-3.9 RENDAH, dan 0.0 TIDAK ADA. Versi CVSS yang didukung: 2.0, 3.0, 3.1, dan 4.0. CISA KEV dan EPSS ditampilkan sebagai konteks tambahan, bukan pengganti skor prioritas. Jangan mengarang CVE, CVSS, status KEV, atau EPSS; gunakan "Belum tersedia"/"Belum diverifikasi" bila belum diketahui, dan hapus bagian bila tidak ada data CVE/CVSS sama sekali.
 
 ## 4. Penggunaan AI, aplikasi, dan pemeriksaan hasil
 
@@ -181,7 +184,7 @@ Refresh mengambil feed satu per satu. Bila masih gagal, jalankan `uv run python 
 
 ## Kustomisasi master Word
 
-Lihat [Panduan template](../../engine/PANDUAN_TEMPLATE.md). Section break halaman depan didukung. Pertahankan nama penanda, urutan blok dan bentuk tabel dinamis.
+Lihat [Panduan template](../../engine/PANDUAN_TEMPLATE.md). Master bawaan `engine/template.docx` memakai skema 3 berbasis aliran dengan rentang `{{issue_start}}`/`{{issue_end}}` dan rentang CVE opsional `{{cve_start}}`/`{{cve_end}}`. Section break boleh berada di luar prototipe isu, tetapi tidak di dalamnya. Master skema 2 (`engine/template_v2.docx`) dan legacy (`engine/template_legacy.docx`) tetap didukung otomatis saat dipakai lewat `--template`. Template asli 2027 disimpan sebagai rujukan di `engine/template_2027_source.docx`. Pertahankan nama penanda dan bentuk tabel dinamis.
 
 
 ## Jika clipboard tidak tersedia (v1.9.2)

@@ -1,8 +1,16 @@
 # Cyber Blitz Generator — Aplikasi Web Lokal
 
-**Versi 2.3.0** · Python 3.10+ · SQLite · Google Gemini API · Skema template 2
+**Versi 2.3.0** · Python 3.10+ · SQLite · Google Gemini API · Skema template 3
 
 [Riwayat perubahan](CHANGELOG.md) | [Release Notes v2.3.0](docs/releases/Cyber_Blitz_Release_Notes_v2.3.0.md) | [Panduan editorial](docs/guides/Panduan.md) | [Catatan handover](docs/development/Progress_Proyek_Cyber_Blitz.md)
+
+## Pembaruan template 2027, aliran teks, dan CVE
+
+- Master bawaan `engine/template.docx` kini memakai **skema template 3** berbasis aliran: prototipe isu berupa rentang `{{issue_start}}` ... `{{issue_end}}` yang digandakan untuk setiap isu, dan teks ditulis pada paragraf/tabel Word normal sehingga tidak terpotong floating text box serta mengalir lintas halaman.
+- Jumlah isu tetap minimal 1 dan tanpa batas maksimal. Tiga isu teratas menjadi Sorotan Utama; seluruh isu masuk Daftar Isu dan Pembahasan. Nomor halaman memakai field `PAGE`/`NUMPAGES`.
+- Blok **Penilaian CVE** hanya dirender bila isu membahas kerentanan dan sumber menyediakan identitas CVE atau skor CVSS. Skor CVSS menurunkan label keparahan (KRITIS/TINGGI/SEDANG/RENDAH); CISA KEV dan EPSS menjadi konteks dan tidak mengubah skor prioritas lima aspek. Alias Markdown lama `### Rincian kerentanan` tetap diterima.
+- Template asli 2027 disimpan sebagai rujukan di `engine/template_2027_source.docx`, master skema 2 lama di `engine/template_v2.docx`, dan master v1.2 di `engine/template_legacy.docx`. Generator mendeteksi skema 3 dari penanda `{{issue_start}}` dan otomatis memakai resolver skema 2 untuk master lama.
+- Pratinjau web dan panduan menampilkan bagian Penilaian CVE/alias lama, serta halaman rubrik CVE statis pada hasil Word.
 
 ## Pembaruan v2.3.0
 
@@ -96,7 +104,7 @@ Untuk port lain, ubah `--port`. Untuk domain DNS yang diteruskan reverse proxy, 
 1. Pilih **Contoh edisi** untuk mencoba, atau **Template kosong** untuk mengisi sendiri. Alternatifnya impor `.md` atau tempel teks yang dihasilkan AI.
 2. Di menu **Pemilihan Isu**, pilih satu atau beberapa berita. Klik **Generate .md menggunakan Gemini** untuk meminta Gemini menyusun dokumen dan mengunduh berkas `.md` otomatis, atau klik **Salin instruksi AI + isu pilihan** untuk menyalin prompt dan melanjutkan secara manual. Tombol **Salin instruksi AI** di menu Generator tetap tersedia.
 3. Klik **Periksa format**. Perbaiki pesan kesalahan jika ada. Isu diurutkan otomatis berdasarkan total skor; apabila skor sama, urutan masukan dipertahankan.
-4. Tinjau tab Ringkasan, Pembahasan, dan Panduan. Pratinjau adalah representasi konten, bukan hasil render Word yang identik.
+4. Tinjau tab Ringkasan, Pembahasan, dan Panduan. Pratinjau adalah representasi konten, bukan hasil render Word yang identik; bagian Penilaian CVE ditampilkan sebagai catatan skor dan tabel nilai.
 5. Klik **Unduh DOCX** setelah format valid. Buka Word dan periksa isi, sumber, klasifikasi TLP, serta tata letak sebelum publikasi. Tombol **Simpan .md** menyimpan berkas sumber.
 
 Draf tidak disimpan otomatis di disk server. Opsi Simpan draf di browser menyimpan teks pada localStorage perangkat; matikan opsi untuk menghapusnya. Jangan aktifkan opsi pada perangkat bersama atau bila kebijakan organisasi melarangnya. Server mendengarkan `0.0.0.0:9000`, yaitu seluruh interface jaringan. Aplikasi bukan layanan multiuser dan belum memiliki autentikasi, manajemen peran, atau audit log. Gunakan hanya pada jaringan tepercaya dan batasi akses melalui firewall. Jangan mengekspos langsung ke internet; untuk hosting publik, wajib tempatkan di belakang reverse proxy dengan TLS dan autentikasi yang sesuai, serta batasi hostname melalui `--allowed-hosts`. Fitur Gemini mengirim prompt editorial, template Markdown, serta metadata berita terpilih (judul, sumber, URL, dan tanggal publikasi) dari server ke Google Gemini API. API key hanya berada di backend `.env`. Siapa pun yang dapat mengakses server pada jaringan tepercaya dapat memicu penggunaan kuota Gemini; batasi akses TCP 9000 melalui firewall dan jangan mengekspos aplikasi tanpa autentikasi. Feed diambil hanya setelah pengguna menekan Perbarui feed. Validasi struktur bukan pemeriksaan kebenaran informasi.
@@ -348,9 +356,9 @@ Pasang Playwright dan Chromium: `uv pip install playwright`, lalu `uv run playwr
 
 `uv run python -m unittest test_gemini test_web test_feeds test_feed_recovery test_feed_http test_feed_compat test_rss_fixtures test_rss_parser_contract test_prompt_contract` (hasil v1.6: 50 tes web/feed) dan dari folder `engine`: `uv run python -m unittest test_generate` (7 tes). Total 57 lulus. Diagnostik langsung delapan feed: 0/8 berhasil akibat kegagalan DNS kode -3 di lingkungan pengujian, bukan bukti penolakan penerbit. Browser E2E tidak dijalankan ulang.
 
-## Kustomisasi master Word (v1.7)
+## Kustomisasi master Word (skema 3, template 2027)
 
-Baca [panduan skema template 2](engine/PANDUAN_TEMPLATE.md). Master lama tersedia di `engine/template_legacy.docx`. Validasi master baru dengan `uv run python engine/template_schema.py engine/template.docx`. 66 unit test lulus pada v1.7; contoh tiga isu lima halaman dirender dengan LibreOffice. Microsoft Word desktop dan browser E2E belum diuji ulang.
+Baca [panduan skema template 3](engine/PANDUAN_TEMPLATE.md). Master alir bawaan adalah `engine/template.docx`; salinan asli template yang diunggah ada di `engine/template_2027_source.docx`. Master skema 2 lama tersedia di `engine/template_v2.docx` dan master v1.2 di `engine/template_legacy.docx`; keduanya masih dapat dipakai lewat `--template` dan dideteksi otomatis. Validasi master dengan `uv run python engine/template_schema.py engine/template.docx`. Prototipe isu memakai rentang `{{issue_start}}`/`{{issue_end}}` dan rentang CVE opsional `{{cve_start}}`/`{{cve_end}}`; section break tidak boleh berada di dalam prototipe. Teks pada paragraf dan tabel alir menggantikan text box floating agar isu panjang tidak terpotong. Halaman panduan membaca asli dan halaman rubrik CVE dipertahankan statis.
 
 
 ### Regresi v1.9

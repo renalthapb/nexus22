@@ -240,12 +240,12 @@ class SettingsStore:
             from .generate import parse_markdown
             parse_markdown(content)
         if name == 'template':
-            from .generate import SECTIONS
+            from .generate import SECTIONS, CVE_SECTIONS
             required_fields = ['Edisi', 'Tanggal', 'Judul singkat', 'Arahan', 'Cakupan', 'Sorotan', 'Dampak', 'Eksploitasi', 'Kaitan Indonesia', 'Sorotan media', 'Kebaruan']
             if any(not re.search(r'^- '+re.escape(field)+r':\s*\S', content, re.M) for field in required_fields):
-                raise SettingsError('Template harus mempertahankan seluruh kolom metadata wajib skema 2.')
-            if not content.lstrip().startswith('# Cyber Blitz') or not re.search(r'^## +\S', content, re.M) or any(not re.search(r'^### +'+re.escape(section)+r' *$', content, re.M) for section in SECTIONS if section != 'Rincian kerentanan'):
-                raise SettingsError('Template harus mempertahankan heading Cyber Blitz, blok isu dan subjudul wajib skema 2.')
+                raise SettingsError('Template harus mempertahankan seluruh kolom metadata wajib.')
+            if not content.lstrip().startswith('# Cyber Blitz') or not re.search(r'^## +\S', content, re.M) or any(not re.search(r'^### +'+re.escape(section)+r' *$', content, re.M) for section in SECTIONS if section not in CVE_SECTIONS):
+                raise SettingsError('Template harus mempertahankan heading Cyber Blitz, blok isu dan subjudul wajib.')
         with self._db() as db:
             db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', ('document:' + name, content))
         return content
