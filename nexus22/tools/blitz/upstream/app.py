@@ -170,8 +170,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path.endswith('/save'): return self.json(200,store.save(data))
                 if path.endswith('/delete'): return self.json(200,store.delete(data.get('id')))
                 if path.endswith('/refresh'):
+                    feed_id = data.get('id')
                     token = data.get('progress_id')
-                    if token is None: return self.json(200, store.refresh())
+                    if token is None: return self.json(200, store.refresh(feed_id=feed_id))
                     if not isinstance(token, str) or not PROGRESS_ID.fullmatch(token): raise ValueError('ID progres tidak valid.')
                     key = (id(self.server), token)
                     with REFRESH_PROGRESS_LOCK:
@@ -180,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
                     def progress(done, total):
                         with REFRESH_PROGRESS_LOCK:
                             REFRESH_PROGRESS[key] = {'active': True, 'done': done, 'total': total}
-                    try: return self.json(200, store.refresh(progress=progress))
+                    try: return self.json(200, store.refresh(progress=progress, feed_id=feed_id))
                     finally:
                         with REFRESH_PROGRESS_LOCK: REFRESH_PROGRESS.pop(key, None)
                 if path.endswith('/import'): return self.json(200,store.import_xml(data.get('id'),data.get('xml_base64'),data.get('base_url')))

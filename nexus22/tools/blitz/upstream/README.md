@@ -173,6 +173,26 @@ feed = parse(response.content)
 
 Untuk sumber yang dilindungi Cloudflare, `curl-cffi` dipakai sebagai fallback browser TLS. Cookie `cf_clearance` opsional hanya dibaca dari environment dan hanya dikirim ke `hackread.com`/`www.hackread.com`: `BLITZ_HACKREAD_CF_CLEARANCE` (nilai cookie) dan `BLITZ_HACKREAD_USER_AGENT` (opsional, harus cocok dengan sesi browser yang menghasilkan cookie). Jangan commit nilai cookie tersebut ke repositori.
 
+### Fallback opsional Byparr (khusus penyedia cookie)
+
+Jika challenge JS/Turnstile tetap muncul, Cyber Blitz dapat meminta bantuan [Byparr](https://github.com/ThePhaseless/Byparr) (atau service kompatibel FlareSolverr). Fallback ini **nonaktif secara default** dan hanya aktif jika `BLITZ_BYPARR_URL` diisi, misalnya:
+
+```
+BLITZ_BYPARR_URL=http://127.0.0.1:8191/v1
+```
+
+Cara kerjanya sengaja dibatasi:
+
+- Byparr **tidak dipakai untuk mengambil isi feed**. Hanya `returnOnlyCookies` yang diminta, sehingga respons HTML hasil render browser tidak pernah masuk ke parser.
+- Cookie hasil Byparr kemudian dipakai untuk **mengunduh ulang feed dari host yang sama** melalui jalur browser TLS yang tetap melakukan validasi URL/DNS, IP pinning (`CURLOPT_RESOLVE`), verifikasi TLS, batas 2 MB, dan deadline yang sama.
+- Hanya host di allowlist internal (`hackread.com`, `www.hackread.com`) yang boleh diarahkan ke Byparr. Host lain tidak pernah menghubungi Byparr walau dikonfigurasi.
+- Cookie difilter berdasarkan domain agar tidak bocor ke origin lain, dan hanya nama/nilai wajar yang diterima.
+- Endpoint harus berupa URL HTTP/HTTPS tanpa kredensial, query, atau path selain `/v1`.
+- Maksimal satu percobaan Byparr per `fetch_feed()`, dengan timeout dan batas respons 256 KB.
+- Proxy dari environment tidak dipakai untuk koneksi ke Byparr.
+
+Byparr menjalankan browser sungguhan, sehingga butuh Docker, RAM memori yang cukup, dan lisensi GPL-3.0. Endpoint `/v1` tidak memiliki autentikasi: bind hanya ke `127.0.0.1` atau jaringan internal, jangan diekspos ke internet. Karena Byparr membuka URL sendiri, batasi egress jaringan container agar tidak menjadi jalur SSRF ke jaringan internal. Keberhasilan challenge tidak dijamin.
+
 **Lisensi:** package Python `rss-parser` didistribusikan di bawah GPL-3.0. Tinjau kewajiban lisensi sebelum mendistribusikan atau menggabungkan aplikasi ini di luar penggunaan internal. `requests` menggunakan Apache-2.0. Lihat halaman package dan repositori upstream: [PyPI rss-parser](https://pypi.org/project/rss-parser/) dan [dokumentasi](https://dhvcc.github.io/rss-parser/).
 
 ## Clipboard pada browser HTTP/LAN (v1.9.2)

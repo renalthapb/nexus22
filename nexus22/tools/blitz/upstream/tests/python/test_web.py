@@ -45,6 +45,13 @@ class WebTest(unittest.TestCase):
         self.assertNotIn('js.puter.com', html)
         self.assertLess(html.index('/ai-generator.js'), html.index('/feeds.js'))
 
+    def test_feed_row_has_individual_refresh_action(self):
+        with urllib.request.urlopen(self.base + '/feeds.js') as response:
+            script = response.read().decode('utf-8')
+        self.assertIn("element('button','btn primary','Perbarui')", script)
+        self.assertIn('refreshFeed(f)', script)
+        self.assertIn("api('./api/feeds/refresh',{...body,progress_id:token})", script)
+
     def test_clipboard_permissions_policy(self):
         with urllib.request.urlopen(self.base + '/') as response:
             self.assertEqual(
@@ -217,7 +224,7 @@ class WebTest(unittest.TestCase):
     def test_refresh_progress_available_only_during_request(self):
         from uuid import uuid4
         token=str(uuid4()); base=self.base
-        def fake_refresh(progress):
+        def fake_refresh(progress, feed_id=None):
             progress(2,4)
             with urllib.request.urlopen(base+'/api/feeds/progress?id='+token) as response:
                 self.assertEqual(json.load(response),{'active':True,'done':2,'total':4})

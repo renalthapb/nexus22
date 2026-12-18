@@ -30,14 +30,15 @@
    if(f.error)info.append(element('p','feed-error','Refresh otomatis gagal '+fmt(f.last_checked)+': '+f.error));
    else if(f.primary_error)info.append(element('p','feed-warning','URL utama gagal: '+f.primary_error));
    const actions=element('div','feed-row-actions');
-   const edit=element('button','btn','Edit'),toggle=element('button','btn',f.is_active?'Nonaktifkan':'Aktifkan'),del=element('button','btn danger','Hapus'),imp=element('button','btn','Impor XML');
-   [edit,toggle,del,imp].forEach(b=>b.disabled=loading);imp.disabled=loading||!f.is_active;
+   const edit=element('button','btn','Edit'),toggle=element('button','btn',f.is_active?'Nonaktifkan':'Aktifkan'),del=element('button','btn danger','Hapus'),imp=element('button','btn','Impor XML'),upd=element('button','btn primary','Perbarui');
+   [edit,toggle,del,imp,upd].forEach(b=>b.disabled=loading);imp.disabled=loading||!f.is_active;upd.disabled=loading||!f.is_active;
    const open=element('a','btn','Buka feed');open.href=f.url;open.target='_blank';open.rel='noopener noreferrer';
    edit.onclick=()=>{editId=f.id;$('feedName').value=f.source;$('feedUrl').value=f.url;$('feedFallback').value=f.fallback_url||'';$('feedEnabled').checked=f.is_active;$('saveFeed').textContent='Simpan perubahan';$('cancelFeedEdit').hidden=false;$('feedName').focus();};
    toggle.onclick=()=>mutate('./api/feeds/save',{id:f.id,source:f.source,url:f.url,fallback_url:f.fallback_url,is_active:!f.is_active},'Status feed diperbarui.');
    del.onclick=()=>{if(confirm('Hapus feed '+f.source+'? Riwayat isu tetap disimpan.'))mutate('./api/feeds/delete',{id:f.id},'Feed dihapus; riwayat tetap tersedia.',()=>{if(editId===f.id)resetForm();});};
    imp.onclick=()=>{importFeed=f;$('feedXmlFile').value='';$('feedXmlFile').click();};
-   add(actions,open,imp,edit,toggle,del);root.append(add(element('div','feed-row'),info,actions));
+   upd.onclick=()=>refreshFeed(f);
+   add(actions,open,upd,imp,edit,toggle,del);root.append(add(element('div','feed-row'),info,actions));
   });
  }
  $('feedXmlFile').onchange=async()=>{
@@ -58,9 +59,23 @@
  async function mutate(path,body,success,after){if(loading)return;setLoading(true);try{setState(await api(path,body));if(after)after();notice(success,'ok');}catch(e){notice(e.message,'error');}finally{setLoading(false);}}
  $('navGenerator').onclick=()=>show('generator');$('navFeeds').onclick=()=>show('feeds');$('navSettings').onclick=()=>show('settings');$('manageFeeds').onclick=()=>{$('feedManager').hidden=!$('feedManager').hidden;};$('closeManager').onclick=()=>{$('feedManager').hidden=true;};$('cancelFeedEdit').onclick=resetForm;
  $('feedForm').onsubmit=e=>{e.preventDefault();mutate('./api/feeds/save',{id:editId,source:$('feedName').value,url:$('feedUrl').value,fallback_url:$('feedFallback').value.trim(),is_active:$('feedEnabled').checked},'Konfigurasi feed disimpan.',resetForm);};
- $('refreshFeeds').onclick=async()=>{if(loading)return;setLoading(true);notice('Mengambil RSS/Atom satu per satu dari feed aktif. Proses dapat lebih lama jika sumber gagal. Cache lama tetap tersedia.');const progress=window.CBProgress.begin('Perbarui feed','Menghubungi sumber RSS...'), token=requestId();let finished=false;let timer;
- const poll=async()=>{try{const r=await api('./api/feeds/progress?id='+encodeURIComponent(token));if(!finished&&r.active&&r.total>0)progress.update(Math.min(95,Math.round(r.done/r.total*95)),`${r.done} dari ${r.total} sumber selesai`);}catch(e){}finally{if(!finished)timer=setTimeout(poll,800);}};
- poll();try{const data=await api('./api/feeds/refresh',{progress_id:token});setState(data);progress.success('Pembaruan feed selesai');const failed=data.refresh.results.filter(r=>r.error),fallback=data.refresh.results.filter(r=>r.method==='fallback');notice(`${data.refresh.added} isu baru. ${data.refresh.results.length-failed.length} feed berhasil, ${failed.length} gagal.`+(fallback.length?' '+fallback.length+' melalui URL alternatif.':'')+(failed.length?' Gagal: '+failed.map(f=>f.source).join(', ')+'. Detail tersedia di Kelola feed.':''),failed.length?'error':'ok');}catch(e){progress.fail(e.message);notice(e.message,'error');}finally{finished=true;clearTimeout(timer);setLoading(false);}};
+ async function runRefresh(body,label,totalLabel){
+  if(loading)return null;
+  setLoading(true);notice(label+' Mengambil RSS/Atom dari sumber. Proses dapat lebih lama jika sumber gagal. Cache lama tetap tersedia.');
+  const progress=window.CBProgress.begin(label.replace(/\.$/,'')),token=requestId();let finished=false;let timer;
+  const poll=async()=>{try{const r=await api('./api/feeds/progress?id='+encodeURIComponent(token));if(!finished&&r.active&&r.total>0)progress.update(Math.min(95,Math.round(r.done/r.total*95)),`${r.done} dari ${r.total} ${totalLabel} selesai`);}catch(e){}finally{if(!finished)timer=setTimeout(poll,800);}};
+  poll();
+  try{const data=await api('./api/feeds/refresh',{...body,progress_id:token});setState(data);progress.success('Pembaruan feed selesai');return data;}
+  catch(e){progress.fail(e.message);notice(e.message,'error');return null;}
+  finally{finished=true;clearTimeout(timer);setLoading(false);}
+ }
+ function refreshSummary(data,label){
+  if(!data||!data.refresh)return;
+  const failed=data.refresh.results.filter(r=>r.error),fallback=data.refresh.results.filter(r=>r.method==='fallback'),ok=data.refresh.results.length-failed.length;
+  notice(`${label}: ${data.refresh.added} isu baru. ${ok} feed berhasil, ${failed.length} gagal.`+(fallback.length?' '+fallback.length+' melalui URL alternatif.':'')+(failed.length?' Gagal: '+failed.map(f=>f.source).join(', ')+'. Detail tersedia di Kelola sumber feed.':''),failed.length?'error':'ok');
+ }
+ async function refreshFeed(f){const data=await runRefresh({id:f.id},`Perbarui ${f.source}.`,'sumber');refreshSummary(data,'Perbarui '+f.source);}
+ $('refreshFeeds').onclick=async()=>{const data=await runRefresh({},'Perbarui semua feed.','sumber');refreshSummary(data,'Perbarui semua feed');};
  ['feedSearch','feedFilter','historyFilter'].forEach(id=>$(id).addEventListener(id==='feedSearch'?'input':'change',()=>{page=0;renderArticles();}));$('prevArticles').onclick=()=>{page--;renderArticles();};$('nextArticles').onclick=()=>{page++;renderArticles();};$('clearSelection').onclick=()=>{selected.clear();renderAll();};
  async function record(){if(!pendingRecord||loading)return;const action=pendingRecord.action||'copy',payload={ids:pendingRecord.ids,request_id:pendingRecord.request_id};setLoading(true);try{const data=await api('./api/feeds/record',payload);pendingRecord=null;selected.clear();setState(data);notice(action==='generate'?'Dokumen Markdown berhasil diunduh dan riwayat pemilihan tersimpan.':'Instruksi AI disalin dan riwayat pemilihan tersimpan.','ok');toast(action==='generate'?'Berkas Markdown dibuat; riwayat tersimpan.':'Instruksi AI + isu pilihan disalin.');}catch(e){notice((action==='generate'?'Berkas Markdown sudah diunduh':'Instruksi sudah disalin')+', tetapi riwayat belum tersimpan: '+e.message,'error');}finally{setLoading(false);}}
  $('copySelectedPrompt').onclick=async()=>{
