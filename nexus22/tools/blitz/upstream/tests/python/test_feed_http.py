@@ -237,6 +237,9 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(self.fetch('/feed')[0], RSS)
 
 
+FIREFOX_UA = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'
+
+
 class ByparrTests(unittest.TestCase):
     """Byparr hanya dipakai sebagai pemberi cookie; feed tetap diunduh sendiri."""
 
@@ -302,17 +305,29 @@ class ByparrTests(unittest.TestCase):
                 return FakeResponse(_json.dumps({
                     'status': 'ok',
                     'message': 'Challenge solved!',
-                    'solution': {'cookies': [{'name': 'cf_clearance', 'value': 'tok', 'domain': '.hackread.com'}]},
+                    'solution': {'userAgent': FIREFOX_UA,
+                                 'cookies': [{'name': 'cf_clearance', 'value': 'tok', 'domain': '.hackread.com'}]},
                 }).encode())
 
             def close(self):
                 pass
 
         session = FakeSession()
-        hop_calls = []
+        hop_calls, agents, budgets = [], [], []
+        clock = [1000.0]
+        original_post = session.post
+
+        def slow_post(*args, **kwargs):
+            clock[0] += 60  # lebih lama daripada FETCH_DEADLINE
+            return original_post(*args, **kwargs)
+        session.post = slow_post
 
         def cffi_hop(url, parsed, ip, port, remaining, cookies=None, headers_extra=None):
             hop_calls.append((url, ip, dict(cookies or {})))
+            agents.append((headers_extra or {}).get('User-Agent'))
+            budgets.append(remaining)
+            if cookies and url == 'https://www.hackread.com/feed/':
+                return StubSession(), StubResponse(301, b'', {'Location': 'https://hackread.com/feed/'})
             if cookies:
                 return StubSession(), StubResponse(200, RSS, {'Content-Type': 'application/rss+xml'})
             return StubSession(), StubResponse(503, b'challenge',
@@ -320,6 +335,7 @@ class ByparrTests(unittest.TestCase):
 
         with patch.dict(os.environ, {'BLITZ_BYPARR_URL': 'http://127.0.0.1:8191/v1'}), \
              patch('feeds._byparr_session', return_value=session), \
+             patch('feeds.time.monotonic', side_effect=lambda: clock[0]), \
              patch('feeds._new_pinned_session') as pinned_factory, \
              patch('feeds.public_addresses', return_value=['93.184.216.34']), \
              patch('feeds._fetch_cffi_hop', side_effect=cffi_hop):
@@ -328,7 +344,7 @@ class ByparrTests(unittest.TestCase):
             raw, base = feeds.fetch_feed('https://www.hackread.com/feed/')
 
         self.assertEqual(raw, RSS)
-        self.assertEqual(base, 'https://www.hackread.com/feed/')
+        self.assertEqual(base, 'https://hackread.com/feed/')
         # Byparr menerima permintaan returnOnlyCookies untuk URL feed asli.
         endpoint, payload, headers = session.posted
         self.assertEqual(endpoint, 'http://127.0.0.1:8191/v1')
@@ -336,10 +352,20 @@ class ByparrTests(unittest.TestCase):
         self.assertEqual(payload['url'], 'https://www.hackread.com/feed/')
         self.assertTrue(payload['returnOnlyCookies'])
         self.assertEqual(headers['Content-Type'], 'application/json')
-        # Dua percobaan: tanpa cookie (ditolak) lalu dengan cookie (lolos).
-        self.assertEqual([ip for _, ip, _ in hop_calls], ['93.184.216.34', '93.184.216.34'])
+        # Tanpa cookie (ditolak), dengan cookie (redirect), lalu tetap dengan cookie (lolos).
+        self.assertEqual([ip for _, ip, _ in hop_calls], ['93.184.216.34'] * 3)
         self.assertEqual(hop_calls[0][2], {})
-        self.assertEqual(hop_calls[1][2], {'cf_clearance': 'tok'})
+        self.assertEqual([c for _, _, c in hop_calls[1:]], [{'cf_clearance': 'tok'}] * 2)
+        self.assertEqual(agents, [None, FIREFOX_UA, FIREFOX_UA])
+        self.assertEqual(budgets, [feeds.FETCH_DEADLINE] * 3)
+        self.assertEqual(feeds._byparr_request_args({'userAgent': FIREFOX_UA, 'cookies': []}, 'evil.example'), {})
+
+    def test_impersonation_follows_user_agent(self):
+        for agent, expected in ((FIREFOX_UA, 'firefox'), (None, feeds.BROWSER_IMPERSONATE)):
+            with patch('feeds.cffi_requests.Session') as factory:
+                feeds._fetch_cffi_hop('https://www.hackread.com/feed/', feeds.urlsplit('https://www.hackread.com/feed/'),
+                                      '93.184.216.34', 443, 5, headers_extra={'User-Agent': agent} if agent else None)
+            self.assertEqual(factory.call_args.kwargs['impersonate'], expected)
 
     def test_byparr_not_attempted_for_other_hosts(self):
         with patch.dict(os.environ, {'BLITZ_BYPARR_URL': 'http://127.0.0.1:8191/v1'}), \
@@ -365,7 +391,7 @@ class ByparrTests(unittest.TestCase):
             cffi_hop.return_value = (StubSession(), StubResponse(
                 503, b'challenge', {'Server': 'cloudflare', 'cf-mitigated': 'challenge'}))
             byparr_session.return_value.post.side_effect = feeds.RequestsConnectionError('no byparr')
-            with self.assertRaises(FeedChallenge):
+            with self.assertRaisesRegex(FeedChallenge, 'Byparr tidak dapat dihubungi'):
                 feeds.fetch_feed('https://www.hackread.com/feed')
             self.assertEqual(byparr_session.return_value.post.call_count, 1)
 

@@ -287,10 +287,13 @@ def _byparr_session():
 
 
 def _solve_with_byparr(page_url, deadline):
-    """Minta Byparr menyelesaikan challenge lalu kembalikan cookie untuk host tersebut.
+    """Minta Byparr menyelesaikan challenge lalu kembalikan ``solution`` (cookie dan User-Agent).
+
+    Mengembalikan None jika Byparr nonaktif atau host tidak diizinkan; kegagalan Byparr
+    dilaporkan sebagai FeedChallenge yang menyebut penyebabnya.
 
     Flagship: Byparr tidak pernah dipakai untuk mengambil isi feed. Respons HTML hasil
-    render browser tidak dipakai; hanya cookie yang dikembalikan, dalam bentuk
+    render browser tidak dipakai; hanya cookie dan User-Agent yang dipakai, dengan
     ``returnOnlyCookies`` supaya payload dan waktu proses tetap kecil.
         """
     endpoint = _byparr_endpoint()
@@ -308,7 +311,7 @@ def _solve_with_byparr(page_url, deadline):
     payload = json.dumps({
         'cmd': 'request.get',
         'url': page_url,
-        'maxTimeout': int(timeout * 1000),
+        'maxTimeout': int(max(1, timeout - 5) * 1000),  # Byparr menyerah lebih dulu agar penyebabnya terbaca
         'returnOnlyCookies': True,
     }).encode('ascii')
 
@@ -326,28 +329,49 @@ def _solve_with_byparr(page_url, deadline):
         )
         try:
             if response.status_code != 200:
-                return None
+                raise FeedChallenge(f'Cloudflare Challenge: Byparr gagal menyelesaikan verifikasi (HTTP {response.status_code}).')
             buf = bytearray()
             for chunk in response.iter_content(chunk_size=16384):
                 if time.monotonic() > deadline:
-                    return None
+                    raise FeedChallenge('Cloudflare Challenge: waktu tunggu Byparr habis.')
                 buf.extend(chunk)
                 if len(buf) > BYPARR_MAX_BYTES:
-                    return None
+                    raise FeedChallenge('Cloudflare Challenge: respons Byparr terlalu besar.')
         finally:
             response.close()
+    except RequestsTimeout:
+        raise FeedChallenge('Cloudflare Challenge: waktu tunggu Byparr habis.') from None
     except RequestException:
-        return None
+        raise FeedChallenge('Cloudflare Challenge: Byparr tidak dapat dihubungi; periksa BLITZ_BYPARR_URL dan layanannya.') from None
     finally:
         session.close()
 
     try:
         body = json.loads(bytes(buf).decode('utf-8', 'replace'))
     except (ValueError, UnicodeError):
-        return None
+        body = None
     if not isinstance(body, dict) or body.get('status') not in ('ok', 'success'):
-        return None
-    return _parse_byparr_cookies(body.get('solution'), parsed.hostname.lower())
+        raise FeedChallenge('Cloudflare Challenge: respons Byparr tidak valid.')
+    solution = body.get('solution')
+    if not _parse_byparr_cookies(solution, parsed.hostname.lower()):
+        raise FeedChallenge('Cloudflare Challenge: Byparr tidak memberikan cookie.')
+    return solution
+
+
+def _byparr_request_args(solution, hostname):
+    """Cookie dan User-Agent Byparr untuk satu hop; kosong jika host tidak diizinkan.
+
+    cf_clearance terikat pada User-Agent browser yang memperolehnya.
+    """
+    if not solution or hostname not in BYPARR_ALLOWED_HOSTS:
+        return {}
+    first = solution[0] if isinstance(solution, list) else solution
+    agent = first.get('userAgent') if isinstance(first, dict) else None
+    valid = isinstance(agent, str) and 0 < len(agent) <= 512 and agent.isascii() and agent.isprintable()
+    return {
+        'cookies': _parse_byparr_cookies(solution, hostname),
+        'headers_extra': {'User-Agent': agent} if valid else None,
+    }
 
 
 def _fetch_cffi_hop(url, parsed, ip, port, remaining, cookies=None, headers_extra=None):
@@ -369,8 +393,10 @@ def _fetch_cffi_hop(url, parsed, ip, port, remaining, cookies=None, headers_extr
     }
     merged_cookies = {**inherited_cookies, **(cookies or {})}
 
+    # Fingerprint TLS harus sejenis dengan User-Agent pemilik cookie.
+    impersonate = 'firefox' if 'Firefox/' in headers.get('User-Agent', '') else BROWSER_IMPERSONATE
     session = cffi_requests.Session(
-        impersonate=BROWSER_IMPERSONATE,
+        impersonate=impersonate,
         curl_options={CurlOpt.RESOLVE: resolve_rule},
     )
     session.trust_env = False
@@ -440,6 +466,7 @@ def fetch_feed(url):
     redirects = 0
     force_browser_tls = False
     byparr_attempted = False
+    byparr_solution = None
 
     while True:
         url = web_url(url)
@@ -469,7 +496,10 @@ def fetch_feed(url):
 
             if force_browser_tls:
                 try:
-                    session, response = _fetch_cffi_hop(url, parsed, ip, port, remaining)
+                    session, response = _fetch_cffi_hop(
+                        url, parsed, ip, port, remaining,
+                        **_byparr_request_args(byparr_solution, parsed.hostname),
+                    )
                     used_cffi = True
                     pinned_ip = ip
                     break
@@ -539,8 +569,11 @@ def fetch_feed(url):
                 is_cloudflare = _is_cloudflare_block(status, response_headers)
                 if is_cloudflare:
                     byparr_attempted = True
-                    cookies = _solve_with_byparr(url, deadline)
-                    if cookies:
+                    solve_start = time.monotonic()
+                    byparr_solution = _solve_with_byparr(url, solve_start + BYPARR_TIMEOUT)
+                    # Waktu tunggu browser Byparr tidak mengurangi batas waktu unduhan feed.
+                    deadline += time.monotonic() - solve_start
+                    if byparr_solution:
                         response.close()
                         session.close()
                         response = None
@@ -550,7 +583,8 @@ def fetch_feed(url):
                             raise TimeoutError('Waktu unduh habis.')
                         try:
                             session, response = _fetch_cffi_hop(
-                                url, parsed, pinned_ip, port, remaining, cookies=cookies,
+                                url, parsed, pinned_ip, port, remaining,
+                                **_byparr_request_args(byparr_solution, parsed.hostname),
                             )
                         except CffiError as exc:
                             raise FeedChallenge(
@@ -563,6 +597,8 @@ def fetch_feed(url):
                         retry_after = response_headers.get('Retry-After')
                         server_header = response_headers.get('Server', '').lower()
 
+            if byparr_solution and _is_cloudflare_block(status, response_headers):
+                raise FeedChallenge('Cloudflare Challenge: cookie Byparr diterima tetapi feed masih ditolak.')
             if response_headers.get('cf-mitigated', '').strip().lower() == 'challenge':
                 raise FeedChallenge(
                     'Cloudflare Challenge: sumber mengembalikan halaman verifikasi JS/Turnstile, bukan RSS/Atom.'

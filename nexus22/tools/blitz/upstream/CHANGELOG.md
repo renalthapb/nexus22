@@ -7,6 +7,7 @@
 - Show an optional CVE assessment per issue with a severity label derived from CVSS.
 - Rename setting `docx_filename_template` to `html_filename_template`; stored custom values are migrated.
 - `POST /api/generate` now returns JSON instead of a DOCX file.
+- Fix the Byparr fallback: reuse its User-Agent, give it a separate time budget, keep cookies across redirects, and report why it failed.
 
 ## [2.3.0]
 

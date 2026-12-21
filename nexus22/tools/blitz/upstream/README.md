@@ -186,6 +186,8 @@ Cara kerjanya sengaja dibatasi:
 - Byparr **tidak dipakai untuk mengambil isi feed**. Hanya `returnOnlyCookies` yang diminta, sehingga respons HTML hasil render browser tidak pernah masuk ke parser.
 - Cookie hasil Byparr kemudian dipakai untuk **mengunduh ulang feed dari host yang sama** melalui jalur browser TLS yang tetap melakukan validasi URL/DNS, IP pinning (`CURLOPT_RESOLVE`), verifikasi TLS, batas 2 MB, dan deadline yang sama.
 - Hanya host di allowlist internal (`hackread.com`, `www.hackread.com`) yang boleh diarahkan ke Byparr. Host lain tidak pernah menghubungi Byparr walau dikonfigurasi.
+- User-Agent dari Byparr ikut dipakai saat mengunduh ulang karena `cf_clearance` terikat pada browser yang memperolehnya; cookie dan User-Agent tetap dikirim saat redirect antarhost di allowlist.
+- Byparr diberi waktu hingga 75 detik, terpisah dari batas 30 detik untuk unduhan feed. Jika gagal, status feed menyebut penyebabnya.
 - Cookie difilter berdasarkan domain agar tidak bocor ke origin lain, dan hanya nama/nilai wajar yang diterima.
 - Endpoint harus berupa URL HTTP/HTTPS tanpa kredensial, query, atau path selain `/v1`.
 - Maksimal satu percobaan Byparr per `fetch_feed()`, dengan timeout dan batas respons 256 KB.
