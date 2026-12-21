@@ -32,9 +32,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual([i["total"] for i in checked.json()["issues"]], [13, 11, 8])
         output = self.client.post(base + "api/generate", json=data)
         self.assertEqual(output.status_code, 200)
-        self.assertIn(".docx", output.headers["content-disposition"])
-        document = Document(BytesIO(output.content))
-        self.assertEqual(len(document.tables[1].rows), 4)
+        self.assertEqual(output.json()["body"].count('class="kartu"'), 3)
+        # Tema Nexus22 tidak boleh ikut masuk ke buletin.
+        self.assertNotIn("theme.css", self.client.get(base + "buletin").text)
 
     def test_feed_settings_and_request_boundaries(self):
         base = "/alat/cyber-blitz/api/"

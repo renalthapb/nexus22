@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- Replace the DOCX export with an editable, self-contained HTML bulletin based on Format CB 2027; export to PDF through the browser print dialog.
+- Save edits in the browser per edition and allow downloading the edited HTML.
+- Show an optional CVE assessment per issue with a severity label derived from CVSS.
+- Rename setting `docx_filename_template` to `html_filename_template`; stored custom values are migrated.
+- `POST /api/generate` now returns JSON instead of a DOCX file.
+
 ## [2.3.0]
 
 - Add global Markdown document editor with persistent SQLite overrides and Save/Cancel modal.

@@ -53,8 +53,8 @@ class SettingsStoreTests(unittest.TestCase):
     def test_default_filenames_use_date_and_edition(self):
         day = date(2026, 12, 1)
         self.assertEqual(
-            self.store.filename('docx', '245', day),
-            'Cyber-Blitz_2026-12-01_245.docx',
+            self.store.filename('html', '245', day),
+            'Cyber-Blitz_2026-12-01_245.html',
         )
         self.assertEqual(
             self.store.filename('markdown', '245', day),
@@ -64,18 +64,18 @@ class SettingsStoreTests(unittest.TestCase):
     def test_custom_filename_can_use_date_components(self):
         self.store.save({
             'date_format': 'yyyyMMdd',
-            'docx_filename_template': 'Cyber-Blitz_{yyyy}{mm}{dd}_Edisi-{edition}.docx',
+            'html_filename_template': 'Cyber-Blitz_{yyyy}{mm}{dd}_Edisi-{edition}.html',
         })
         self.assertEqual(
-            self.store.filename('docx', '245', date(2026, 12, 1)),
-            'Cyber-Blitz_20261201_Edisi-245.docx',
+            self.store.filename('html', '245', date(2026, 12, 1)),
+            'Cyber-Blitz_20261201_Edisi-245.html',
         )
 
     def test_filename_sanitizes_edition_and_uses_draft_when_empty(self):
         day = date(2026, 12, 1)
         self.assertEqual(
-            render_filename('Cyber-Blitz_{date}_{edition}.docx', 'docx', '245/../../x', day, 'yyyy-MM-dd'),
-            'Cyber-Blitz_2026-12-01_245-x.docx',
+            render_filename('Cyber-Blitz_{date}_{edition}.html', 'html', '245/../../x', day, 'yyyy-MM-dd'),
+            'Cyber-Blitz_2026-12-01_245-x.html',
         )
         self.assertEqual(
             render_filename('Cyber-Blitz_{date}_{edition}.md', 'md', '', day, 'yyyy-MM-dd'),
@@ -83,16 +83,16 @@ class SettingsStoreTests(unittest.TestCase):
         )
 
     def test_unknown_placeholders_and_path_components_are_rejected(self):
-        for template in ('Cyber-Blitz_{secret}.docx', '../outside_{date}.docx', 'folder\\file_{date}.docx', 'bad:name_{date}.docx'):
+        for template in ('Cyber-Blitz_{secret}.html', '../outside_{date}.html', 'folder\\file_{date}.html', 'bad:name_{date}.html'):
             with self.subTest(template=template):
                 with self.assertRaises(SettingsError):
-                    self.store.save({'docx_filename_template': template})
+                    self.store.save({'html_filename_template': template})
 
     def test_filename_template_requires_expected_extension_and_date(self):
-        for template in ('Cyber-Blitz_{date}.md', 'Cyber-Blitz_{edition}.docx', 'Cyber-Blitz_{date}.pdf'):
+        for template in ('Cyber-Blitz_{date}.md', 'Cyber-Blitz_{edition}.html', 'Cyber-Blitz_{date}.pdf'):
             with self.subTest(template=template):
                 with self.assertRaises(SettingsError):
-                    self.store.save({'docx_filename_template': template})
+                    self.store.save({'html_filename_template': template})
 
     def test_gemini_parameters_are_limited_to_zero_through_one(self):
         for key, value in (('gemini_temperature', -0.1), ('gemini_temperature', 1.1), ('gemini_top_p', -1), ('gemini_top_p', 2)):
@@ -110,20 +110,25 @@ class SettingsStoreTests(unittest.TestCase):
             value = db.execute("SELECT value FROM settings WHERE key='legacy_feed_option'").fetchone()[0]
         self.assertEqual(value, 'keep-me')
 
+    def test_custom_docx_filename_from_older_version_is_migrated(self):
+        with self.store._db() as db:
+            db.execute("INSERT INTO settings(key,value) VALUES('docx_filename_template','CB_{date}.docx')")
+        self.assertEqual(SettingsStore(self.database).get()['html_filename_template'],'CB_{date}.html')
+
     def test_filename_template_rejects_format_conversion(self):
-        for template in ('CB_{date!r}.docx', 'CB_{date:>10}.docx'):
+        for template in ('CB_{date!r}.html', 'CB_{date:>10}.html'):
             with self.subTest(template=template):
                 with self.assertRaises(SettingsError):
-                    self.store.save({'docx_filename_template': template})
+                    self.store.save({'html_filename_template': template})
 
     def test_reserved_windows_device_names_are_prefixed(self):
         self.assertEqual(
-            render_filename('CON_{date}.docx', 'docx', '', date(2026, 12, 1), 'yyyy-MM-dd'),
-            'CON_2026-12-01.docx',
+            render_filename('CON_{date}.html', 'html', '', date(2026, 12, 1), 'yyyy-MM-dd'),
+            'CON_2026-12-01.html',
         )
         self.assertEqual(
-            render_filename('CON {date}.docx', 'docx', '', date(2026, 12, 1), 'yyyy-MM-dd'),
-            'CON 2026-12-01.docx',
+            render_filename('CON {date}.html', 'html', '', date(2026, 12, 1), 'yyyy-MM-dd'),
+            'CON 2026-12-01.html',
         )
 
     def test_unknown_setting_keys_are_rejected(self):

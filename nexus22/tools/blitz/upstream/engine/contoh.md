@@ -28,8 +28,8 @@ Instansi di Indonesia yang menggunakan produk terkait perlu memeriksa versi dan 
 Pembaruan dapat mengurangi risiko, terutama pada layanan yang dapat diakses dari internet. Penilaian perlu disesuaikan dengan kondisi aset.
 
 ### Rincian kerentanan
-- CVE: Belum tersedia (contoh)
-- CVSS: Belum tersedia
+- CVE: CVE-0000-00000 (contoh)
+- CVSS: 9.8 (CVSS v3.1, contoh)
 - CISA KEV: Belum diverifikasi
 - EPSS: Belum tersedia
 - Status eksploitasi: Ilustrasi untuk pengisian tabel, bukan status faktual

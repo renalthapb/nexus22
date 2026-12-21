@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_SETTINGS = {
-    'docx_filename_template': 'Cyber-Blitz_{date}_{edition}.docx',
+    'html_filename_template': 'Cyber-Blitz_{date}_{edition}.html',
     'markdown_filename_template': 'Cyber-Blitz_Edisi-{edition}_{date}.md',
     'date_format': 'yyyy-MM-dd',
     'gemini_temperature': 0.2,
@@ -65,7 +65,7 @@ def _validate_filename_template(template: Any, kind: str) -> str:
     value = template.strip()
     if not value or len(value) > 160:
         raise SettingsError('Template nama berkas harus berisi 1–160 karakter.')
-    expected_extension = '.docx' if kind == 'docx' else '.md'
+    expected_extension = '.html' if kind == 'html' else '.md'
     if not value.lower().endswith(expected_extension):
         raise SettingsError(f'Template {kind.upper()} harus diakhiri dengan {expected_extension}.')
     if INVALID_FILENAME_CHARS.search(value) or value.endswith(('.', ' ')):
@@ -93,8 +93,8 @@ def _safe_edition(edition: Any) -> str:
 
 def render_filename(template: str, kind: str, edition: str | None, document_date: date | str | None, date_format: str) -> str:
     kind = 'md' if kind == 'markdown' else kind
-    if kind not in {'docx', 'md'}:
-        raise SettingsError('Jenis keluaran harus docx atau md.')
+    if kind not in {'html', 'md'}:
+        raise SettingsError('Jenis keluaran harus html atau md.')
     value = date.fromisoformat(document_date) if isinstance(document_date, str) else document_date
     if value is None:
         value = date.today()
@@ -114,7 +114,7 @@ def render_filename(template: str, kind: str, edition: str | None, document_date
     except (KeyError, ValueError):
         raise SettingsError('Template nama berkas tidak dapat diproses.') from None
     filename = INVALID_FILENAME_CHARS.sub('-', filename).strip().rstrip('. ')
-    extension = '.docx' if kind == 'docx' else '.md'
+    extension = '.html' if kind == 'html' else '.md'
     if not filename.lower().endswith(extension):
         raise SettingsError('Ekstensi nama berkas tidak sesuai.')
     stem = filename[:-len(extension)].rstrip(' .')
@@ -135,6 +135,8 @@ class SettingsStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+            # Pertahankan pola nama berkas kustom dari versi yang masih mengekspor DOCX.
+            db.execute("UPDATE OR IGNORE settings SET key='html_filename_template', value=substr(value,1,length(value)-5)||'.html' WHERE key='docx_filename_template'")
 
     @contextlib.contextmanager
     def _db(self):
@@ -157,8 +159,8 @@ class SettingsStore:
         for key, value in values.items():
             if key == 'date_format':
                 validated[key] = validate_date_format(value)
-            elif key == 'docx_filename_template':
-                validated[key] = _validate_filename_template(value, 'docx')
+            elif key == 'html_filename_template':
+                validated[key] = _validate_filename_template(value, 'html')
             elif key == 'markdown_filename_template':
                 validated[key] = _validate_filename_template(value, 'md')
             elif key in {'gemini_temperature', 'gemini_top_p'}:
@@ -211,7 +213,7 @@ class SettingsStore:
     def filename(self, kind: str, edition: str | None, document_date: date | str | None) -> str:
         settings = self.get()
         normalized_kind = 'md' if kind == 'markdown' else kind
-        key = 'docx_filename_template' if normalized_kind == 'docx' else 'markdown_filename_template'
+        key = 'html_filename_template' if normalized_kind == 'html' else 'markdown_filename_template'
         return render_filename(settings[key], normalized_kind, edition, document_date, settings['date_format'])
 
     def generation_config(self) -> dict:

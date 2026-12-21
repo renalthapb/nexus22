@@ -20,15 +20,15 @@ test('rejects date formats with missing or unsafe tokens', () => {
   }
 });
 
-test('previews DOCX and Markdown names with configured templates', () => {
+test('previews HTML and Markdown names with configured templates', () => {
   const values = {
     date_format: 'yyyyMMdd',
-    docx_filename_template: 'Cyber-Blitz_{yyyy}{mm}{dd}_Edisi-{edition}.docx',
+    html_filename_template: 'Cyber-Blitz_{yyyy}{mm}{dd}_Edisi-{edition}.html',
     markdown_filename_template: 'Cyber-Blitz_Edisi-{edition}_{date}.md',
   };
   assert.equal(
-    settings.previewFilename(values.docx_filename_template, 'docx', '245', sampleDate, values.date_format),
-    'Cyber-Blitz_20261201_Edisi-245.docx',
+    settings.previewFilename(values.html_filename_template, 'html', '245', sampleDate, values.date_format),
+    'Cyber-Blitz_20261201_Edisi-245.html',
   );
   assert.equal(
     settings.previewFilename(values.markdown_filename_template, 'md', '245', sampleDate, values.date_format),

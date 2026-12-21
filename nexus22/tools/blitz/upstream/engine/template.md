@@ -29,7 +29,7 @@
 
 ### Rincian kerentanan
 - CVE: {{CVE atau belum tersedia}}
-- CVSS: {{skor, versi, atau belum tersedia}}
+- CVSS: {{skor desimal dan versi, mis. 9.8 (CVSS v3.1), atau belum tersedia}}
 - CISA KEV: {{status dan tanggal atau belum diverifikasi}}
 - EPSS: {{skor, tanggal, atau belum tersedia}}
 - Status eksploitasi: {{status yang didukung sumber}}

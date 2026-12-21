@@ -39,7 +39,9 @@ include = ["nexus22*"]
 nexus22 = ["static/*", "tools/*/web/*"]
 "nexus22.tools.blitz.upstream" = [
     "static/*",
-    "engine/*.docx",
+    "engine/*.css",
+    "engine/*.js",
+    "engine/assets/*",
     "engine/*.md",
     "docs/guides/*.md"
 ]
