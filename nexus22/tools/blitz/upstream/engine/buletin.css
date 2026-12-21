@@ -56,6 +56,7 @@ code{font-family:Consolas,monospace;font-size:.95em}
 .sorotan,.daftar{display:flex;flex-direction:column}
 .kartu-kartu{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:7mm;padding-top:2mm}
 .kartu{position:relative;padding:4mm 3.5mm 15mm;background:url(assets/ornamen-3.webp) right 1mm bottom 1mm/10.1mm 13.5mm no-repeat,linear-gradient(145deg,#55abd9,#97cbe8 38%,#c5e2f1 65%,#fff)}
+.kartu:nth-child(n+4){display:none}
 .kartu>div{display:flex;align-items:center;gap:2mm;margin:0 0 .9em -6.5mm}
 .kartu h3{margin-bottom:.7em;color:var(--navy);font-size:1.28em;line-height:1.3}
 .daftar table{flex:1;width:100%;border-collapse:collapse}
@@ -63,7 +64,7 @@ code{font-family:Consolas,monospace;font-size:.95em}
 .daftar th{background:#94c9e6;color:var(--navy);font-size:1.15em;font-weight:800}
 .daftar td:nth-child(2){width:44%;text-align:left;color:var(--navy);font-size:1.12em}
 .daftar td .g{margin:auto}
-.chip{display:inline-block;min-width:42mm;padding:.35em 3mm;border-radius:1.5mm;font-weight:800}
+.chip{display:inline-block;min-width:42mm;padding:.35em 3mm;border-radius:1.5mm;font-size:.92em;font-weight:800;white-space:nowrap}
 .sangat-tinggi,.kritis{background:#f4a7a7;color:#b0102f}
 .tinggi{background:#fde19a;color:#d9640c}
 .sedang{background:#aed09c;color:#2f6b22}
@@ -86,8 +87,9 @@ code{font-family:Consolas,monospace;font-size:.95em}
 ul{padding-left:1.4em}
 ul.kotak{padding-left:2.2em}
 .kotak li+li{margin-top:.25em}
-.skor{flex:1;display:grid;grid-template-columns:1fr 17mm;gap:1mm 3mm;color:var(--navy);font-size:1.08em;font-weight:800}
+.skor{flex:1;display:grid;grid-template-columns:1fr 20mm;gap:1mm 3mm;color:var(--navy);font-size:.85em;font-weight:800;white-space:nowrap}
 .skor>*{display:flex;align-items:center;padding:.35em .6em;background:var(--gradasi)}
+.skor button{padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
 .skor dd{justify-content:center}
 .skor>:nth-last-child(-n+2){background:var(--muda)}
 .cve dl{display:grid;grid-template-columns:repeat(12,1fr);gap:1.4mm}
@@ -105,7 +107,7 @@ ul.kotak{padding-left:2.2em}
 .panduan>header{border-color:transparent}
 
 @media screen{
- [contenteditable]:hover{outline:1px dashed var(--biru);outline-offset:1px}
+ [contenteditable]:hover,[data-skor]:hover{outline:1px dashed var(--biru);outline-offset:1px}
  [contenteditable]:focus{outline:2px solid #f5b81c;outline-offset:1px}
 }
 @media print{

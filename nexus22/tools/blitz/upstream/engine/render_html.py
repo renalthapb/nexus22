@@ -58,12 +58,13 @@ def page(cls, edition, content, footer=True):
 
 
 def cover(edition, issues):
-    cards = ''.join(f'<article class="kartu"><div>{number(k)}{action(i)}</div><h3>{short_title(i, k)}</h3>'
-                    f'<p {EDIT}>{inline(i["meta"]["Sorotan"])}</p></article>' for k, i in enumerate(issues[:3], 1))
+    # Semua isu dibuatkan kartu; CSS hanya menampilkan tiga teratas agar peringkat bisa berubah saat skor diedit.
+    cards = ''.join(f'<article class="kartu" data-isu="{k}"><div>{number(k)}{action(i)}</div><h3>{short_title(i, k)}</h3>'
+                    f'<p {EDIT}>{inline(i["meta"]["Sorotan"])}</p></article>' for k, i in enumerate(issues, 1))
     rows = ''
     for k, i in enumerate(issues, 1):
         label = priority(i['total'])
-        rows += (f'<tr><td>{k}.</td><td>{short_title(i, k)}</td><td>{action(i)}</td>'
+        rows += (f'<tr data-isu="{k}"><td>{k}.</td><td>{short_title(i, k)}</td><td>{action(i)}</td>'
                  f'<td><span class="chip {slug(label)}">{label} - {i["total"]}</span></td></tr>')
     return page('sampul', edition,
                 f'<div class="blok kepala">{image("logo", "Cyber Blitz")}</div>'
@@ -81,16 +82,16 @@ def cve(fields):
 def issue(edition, item, k):
     s = {name: [inline(x) for x in value] for name, value in item['sections'].items() if name not in ('Sumber rujukan', 'Rincian kerentanan')}
     sources = [f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{escape(label)}</a>' for label, url in item['sections']['Sumber rujukan']]
-    scores = ''.join(f'<dt>{name.upper()}</dt><dd>{value} / 3</dd>' for name, value in zip(SCORES, item['scores']))
+    scores = ''.join(f'<dt>{name.upper()}</dt><dd><button data-skor title="Klik untuk mengubah skor">{value} / 3</button></dd>' for name, value in zip(SCORES, item['scores']))
     return page('isu', edition,
-                f'<div class="blok identitas" id="isu-{k}"><div>{number(k)}{action(item)}{image("logo-kecil", "Cyber Blitz")}</div><h1 {EDIT}>{inline(item["title"])}</h1></div>'
+                f'<div class="blok identitas" data-isu="{k}" id="isu-{k}"><div>{number(k)}{action(item)}{image("logo-kecil", "Cyber Blitz")}</div><h1 {EDIT}>{inline(item["title"])}</h1></div>'
                 f'<div class="blok baris lentur"><div class="kolom">{banner("j-ringkasan", "Ringkasan")}{flow("div", "kotak warna hias", s["Ringkasan"], "ringkasan")}</div>'
                 f'<div class="kolom">{banner("j-perkembangan", "Perkembangan Terkini")}{flow("ul", "kotak garis hias", s["Perkembangan terkini"], "perkembangan")}</div></div>'
                 f'<div class="blok lentur">{banner("j-kaitan", "Kaitan dengan Indonesia")}{flow("div", "kotak garis", s["Kaitan dengan Indonesia"], "kaitan")}</div>'
                 f'<div class="blok lentur">{banner("j-analisis", "Analisis")}{flow("div", "kotak garis", s["Analisis"], "analisis")}</div>'
                 + (cve(item['sections']['Rincian kerentanan']) if 'Rincian kerentanan' in item['sections'] else '') +
                 f'<div class="blok baris lentur"><div class="kolom">{banner("j-rekomendasi", "Rekomendasi Tindakan")}{flow("ul", "kotak warna", s["Rekomendasi tindakan"], "rekomendasi")}</div>'
-                f'<div class="kolom">{banner("j-prioritas", "Penilaian Prioritas")}<dl class="skor">{scores}<dt>TOTAL</dt><dd>{item["total"]} / 15</dd></dl></div></div>'
+                f'<div class="kolom">{banner("j-prioritas", "Penilaian Prioritas")}<dl class="skor">{scores}<dt>TOTAL</dt><dd data-total>{item["total"]} / 15</dd></dl></div></div>'
                 f'<div class="blok sumber" data-split>{image("j-sumber", "Sumber Rujukan", "h2")}{flow("ul", "", sources, "sumber")}</div>')
 
 
@@ -113,7 +114,7 @@ def assets():
 def render_page(body='', title='Cyber Blitz'):
     css, js = assets()
     return (f'<!doctype html>\n<html lang="id"><head><meta charset="utf-8"><title>{escape(title)}</title><style>{css}</style></head><body>'
-            '<div class="alat"><span id="status" role="status">Klik teks untuk mengedit.</span><span id="peringatan" role="alert"></span><button id="unduh">Unduh HTML</button>'
+            '<div class="alat"><span id="status" role="status">Klik teks untuk mengedit.</span><span id="peringatan" role="alert"></span><button id="kecil" title="Perkecil teks pada kotak yang dipilih">A−</button><button id="besar" title="Perbesar teks pada kotak yang dipilih">A+</button><button id="unduh">Unduh HTML</button>'
             f'<button id="cetak" class="utama">Ekspor PDF</button></div><main>{body}</main><script>{js}</script></body></html>')
 
 

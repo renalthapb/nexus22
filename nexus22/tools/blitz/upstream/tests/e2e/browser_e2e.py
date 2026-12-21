@@ -58,6 +58,19 @@ class BrowserTest(unittest.TestCase):
                     # Judul singkat tersinkron, label CVSS mengikuti editan, dan editan bertahan setelah muat ulang.
                     doc.locator('.daftar [data-sync=judul-1]').fill('Judul baru');expect(doc.locator('.kartu [data-sync=judul-1]')).to_have_text('Judul baru')
                     doc.locator('[data-cvss]').fill('5.0');expect(doc.locator('.cve .chip')).to_have_text('SEDANG')
+                    # Skor isu ketiga dinaikkan: total, label, urutan, nomor, dan sorotan ikut berubah; lalu dikembalikan.
+                    third=doc.locator('.page.isu').filter(has=doc.locator('[data-isu="3"]'));buttons=third.locator('[data-skor]')
+                    def click(index,times):
+                        for _ in range(times): buttons.nth(index).click()
+                    for index,times in enumerate((1,2,1,2,1)): click(index,times)
+                    expect(third.locator('[data-total]')).to_have_text('15 / 15');expect(third.locator('.nomor')).to_have_text('#1')
+                    expect(doc.locator('.daftar tbody tr').first).to_contain_text('SANGAT TINGGI - 15');expect(doc.locator('.kartu').first).to_have_attribute('data-isu','3')
+                    for index,times in enumerate((2,1,2,1,2)): click(index,times)
+                    expect(third.locator('.nomor')).to_have_text('#3');expect(doc.locator('.daftar tbody tr').last).to_contain_text('SEDANG - 8')
+                    # Ukuran teks hanya berubah pada kotak terpilih dan isu tetap satu halaman.
+                    box=doc.locator('#isu-2 ~ .blok [data-flow=ringkasan]');box.click()
+                    for _ in range(3): doc.locator('#besar').click()
+                    self.assertEqual(box.get_attribute('data-ukuran'),'115');expect(doc.locator('.page')).to_have_count(5)
                     # Isi panjang membuat halaman lanjutan; kursor tetap pada teks yang diketik, dan halaman menyatu lagi saat isi dipendekkan.
                     analysis=doc.locator('#isu-1 ~ .blok [data-flow=analisis]');analysis.click();doc.keyboard.press('Control+End')
                     for _ in range(30): doc.keyboard.press('Enter');doc.keyboard.insert_text('Kalimat tambahan. '*12)

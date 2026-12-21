@@ -10,7 +10,7 @@ Generator mengubah konten Markdown terstruktur menjadi buletin HTML dengan desai
 
 ### Mengedit dan mengekspor PDF (aplikasi web)
 1. Periksa format Markdown, lalu klik **Buat & edit buletin**. Buletin terbuka di tab baru.
-2. Klik teks mana pun untuk mengedit. Ukuran teks dan kotak menyesuaikan agar setiap isu muat satu halaman. Jika teks terlalu panjang, muncul peringatan di bagian atas dan isinya berlanjut ke halaman berikutnya sampai diringkas. Arahan, skor, dan urutan isu diubah lewat Markdown agar tetap konsisten.
+2. Klik teks mana pun untuk mengedit. Ukuran teks dan kotak menyesuaikan agar setiap isu muat satu halaman. Jika teks terlalu panjang, muncul peringatan di bagian atas dan isinya berlanjut ke halaman berikutnya sampai diringkas. Gunakan **A−/A+** untuk mengubah ukuran teks kotak yang dipilih. Klik skor pada Penilaian Prioritas untuk mengubahnya (1, 2, 3); total, label prioritas, urutan isu, dan Sorotan Utama ikut menyesuaikan. Arahan diubah lewat Markdown.
 3. Editan tersimpan otomatis di browser tersebut, terpisah dari Markdown asal. Gunakan **Unduh HTML** untuk menyimpan atau membagikan berkasnya; berkas itu tetap dapat diedit.
 4. Klik **Ekspor PDF**, lalu pilih *Simpan sebagai PDF* dengan ukuran A4 dan skala 100%. Chrome atau Edge disarankan.
 

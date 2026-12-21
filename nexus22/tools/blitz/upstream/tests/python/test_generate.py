@@ -31,10 +31,10 @@ class TestGenerator(unittest.TestCase):
     def test_unlimited_issues_with_at_most_three_highlights(self):
         for n in (1,2,3,6,12):
             html=self.body(self.edition(n))
-            self.assertEqual(html.count('class="kartu"'),min(n,3))
-            self.assertEqual(html.count('<tr><td>'),n)
+            self.assertEqual(html.count('class="kartu"'),n)
+            self.assertEqual(html.count('<tr data-isu='),n)
             self.assertEqual(re.findall(r'id="isu-(\d+)"',html),[str(k) for k in range(1,n+1)])
-            self.assertEqual(html.count('href="#isu-'),n+min(n,3))
+            self.assertEqual(html.count('href="#isu-'),2*n)
             self.assertEqual(html.count('class="page '),n+2)
     def test_highlights_are_the_highest_scores(self):
         low=BLOCKS[3]; high=BLOCKS[1].replace('Pembaruan keamanan layanan web','Isu tertinggi')
@@ -42,7 +42,7 @@ class TestGenerator(unittest.TestCase):
         self.assertIn('Isu tertinggi',html[html.index('class="kartu"'):html.index('</article>')])
     def test_scores_priority_and_direction(self):
         html=self.body(SAMPLE)
-        self.assertIn('<dt>DAMPAK</dt><dd>3 / 3</dd>',html); self.assertIn('<dt>TOTAL</dt><dd>13 / 15</dd>',html)
+        self.assertIn('<dt>DAMPAK</dt><dd><button data-skor title="Klik untuk mengubah skor">3 / 3</button></dd>',html); self.assertIn('<dt>TOTAL</dt><dd data-total>13 / 15</dd>',html)
         for text in ('SANGAT TINGGI - 13','TINGGI - 11','SEDANG - 8','a-tangani-segera','a-tindak-lanjut','a-pantau','EDISI CONTOH | Senin, 30 November 2026'):
             self.assertIn(text,html)
     def test_cve_block_is_optional(self):

@@ -8,7 +8,8 @@ function severity(text) {
   const score = Math.max(...decimals.map(Number)); // beberapa CVE: pakai skor tertinggi
   return !(score > 0 && score <= 10) ? null : score >= 9 ? 'KRITIS' : score >= 7 ? 'TINGGI' : score >= 4 ? 'SEDANG' : 'RENDAH';
 }
-if (typeof module === 'object') module.exports = { severity };
+const priority = total => total >= 13 ? 'SANGAT TINGGI' : total >= 10 ? 'TINGGI' : 'SEDANG'; // sama dengan generate.py
+if (typeof module === 'object') module.exports = { severity, priority };
 else (() => {
   const main = document.querySelector('main'), key = decodeURIComponent(location.hash.slice(1));
   const status = text => { document.getElementById('status').textContent = text; };
@@ -68,13 +69,9 @@ else (() => {
     page.after(next); fill(next);
   }
 
-  function paginate() {
-    stale = false;
-    const selection = getSelection(), focus = document.activeElement, scroll = scrollY;
-    const caret = selection.rangeCount ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
+  function join() { // satukan kembali halaman lanjutan
     let first;
-    main.querySelectorAll('[style]').forEach(node => node.removeAttribute('style')); // termasuk gaya sisipan browser saat mengedit
-    main.querySelectorAll('.page').forEach(page => { // satukan kembali halaman lanjutan
+    main.querySelectorAll('.page').forEach(page => {
       page.classList.remove('tumbuh');
       if (!page.classList.contains('lanjutan')) { first = page.querySelector('.isi'); return; }
       [...page.querySelector('.isi').children].forEach(block => {
@@ -83,6 +80,40 @@ else (() => {
       });
       page.remove();
     });
+  }
+
+  function resize() { // terapkan ukuran pilihan pengguna, relatif terhadap ukuran bawaan kotak
+    main.querySelectorAll('[data-ukuran]').forEach(node => {
+      const size = element => parseFloat(getComputedStyle(element).fontSize);
+      node.style.fontSize = size(node) / size(node.parentElement) * node.dataset.ukuran / 100 + 'em';
+    });
+  }
+
+  function rank() { // hitung ulang total dan prioritas, lalu urutkan dan nomori isu berdasarkan skor
+    join();
+    const pages = [...main.querySelectorAll('.page.isu')], find = (tag, id) => main.querySelector(`${tag}[data-isu="${id}"]`);
+    const issues = pages.map(page => {
+      const id = page.querySelector('.identitas').dataset.isu;
+      const total = [...page.querySelectorAll('[data-skor]')].reduce((sum, node) => sum + parseInt(node.textContent, 10), 0);
+      return { page, total, row: find('tr', id), card: find('article', id) };
+    }).sort((a, b) => b.total - a.total);
+    issues.forEach(({ page, total, row, card }, index) => {
+      const k = index + 1, label = priority(total), chip = row.querySelector('.chip');
+      page.querySelector('[data-total]').textContent = total + ' / 15';
+      chip.textContent = `${label} - ${total}`; chip.className = 'chip ' + label.toLowerCase().replace(' ', '-');
+      row.cells[0].textContent = k + '.'; page.querySelector('.identitas').id = 'isu-' + k;
+      [page, card].forEach(node => { const number = node.querySelector('.nomor'); number.textContent = '#' + k; number.className = 'g nomor n-' + k; });
+      [row, card].forEach(node => { node.querySelector('a').setAttribute('href', '#isu-' + k); node.parentElement.append(node); });
+      main.lastElementChild.before(page);
+    });
+  }
+
+  function paginate() {
+    stale = false;
+    const selection = getSelection(), focus = document.activeElement, scroll = scrollY;
+    const caret = selection.rangeCount ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
+    main.querySelectorAll('[style]').forEach(node => node.removeAttribute('style')); // termasuk gaya sisipan browser saat mengedit
+    join(); resize();
     [...main.children].forEach(page => { fit(page); fill(page); });
     const long = [...main.querySelectorAll('.lanjutan.isu')].map(page => { while (page.classList.contains('lanjutan')) page = page.previousElementSibling; return page.querySelector('.nomor').textContent; });
     document.getElementById('peringatan').textContent = long.length ? `Isu ${[...new Set(long)].join(', ')} melebihi 1 halaman. Ringkas teksnya.` : '';
@@ -129,6 +160,23 @@ else (() => {
       if (content && [...content.children].some(block => bottom(block) > bottom(content) + 1)) paginate();
       save();
     }, 400);
+  });
+  main.addEventListener('click', event => {
+    const score = event.target.closest('[data-skor]');
+    if (!score) return;
+    score.textContent = parseInt(score.textContent, 10) % 3 + 1 + ' / 3';
+    rank(); paginate(); save();
+    score.scrollIntoView({ block: 'center' }); score.focus({ preventScroll: true }); // isu dapat berpindah urutan
+  });
+  [['kecil', -5], ['besar', 5]].forEach(([id, step]) => {
+    const button = document.getElementById(id);
+    button.onmousedown = event => event.preventDefault(); // pertahankan kotak yang sedang dipilih
+    button.onclick = () => {
+      const node = document.activeElement;
+      if (!node.isContentEditable) { status('Klik dulu teks yang ingin diubah ukurannya.'); return; }
+      const size = Math.min(200, Math.max(60, (Number(node.dataset.ukuran) || 100) + step));
+      node.dataset.ukuran = size; paginate(); save(); status(`Ukuran teks kotak ini: ${size}%.`);
+    };
   });
   main.addEventListener('focusout', () => setTimeout(() => { if (stale) paginate(); }));
   main.addEventListener('paste', event => { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData.getData('text/plain')); });
