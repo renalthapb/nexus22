@@ -10,7 +10,7 @@ Generator mengubah konten Markdown terstruktur menjadi buletin HTML dengan desai
 
 ### Mengedit dan mengekspor PDF (aplikasi web)
 1. Periksa format Markdown, lalu klik **Buat & edit buletin**. Buletin terbuka di tab baru.
-2. Klik teks mana pun untuk mengedit. Kotak dan jumlah halaman menyesuaikan isi. Arahan, skor, dan urutan isu diubah lewat Markdown agar tetap konsisten.
+2. Klik teks mana pun untuk mengedit. Ukuran teks dan kotak menyesuaikan agar setiap isu muat satu halaman. Jika teks terlalu panjang, muncul peringatan di bagian atas dan isinya berlanjut ke halaman berikutnya sampai diringkas. Arahan, skor, dan urutan isu diubah lewat Markdown agar tetap konsisten.
 3. Editan tersimpan otomatis di browser tersebut, terpisah dari Markdown asal. Gunakan **Unduh HTML** untuk menyimpan atau membagikan berkasnya; berkas itu tetap dapat diedit.
 4. Klik **Ekspor PDF**, lalu pilih *Simpan sebagai PDF* dengan ukuran A4 dan skala 100%. Chrome atau Edge disarankan.
 
@@ -56,7 +56,7 @@ Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; ha
 - Judul singkat: {{maksimal 85 karakter}}
 - Arahan: {{TANGANI SEGERA / TINDAK LANJUT / PANTAU}}
 - Cakupan: {{INDONESIA / ASIA / GLOBAL}}
-- Sorotan: {{ringkasan singkat dan tindakan utama, maksimal 150 karakter}}
+- Sorotan: {{ringkasan singkat dan tindakan utama, 180-240 karakter}}
 - Dampak: {{1-3}}
 - Eksploitasi: {{1-3}}
 - Kaitan Indonesia: {{1-3}}
@@ -102,7 +102,7 @@ Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; ha
 |---|---|
 | Edisi dan tanggal | Edisi maksimal 20 karakter; tanggal YYYY-MM-DD. |
 | Jumlah isu | Minimal 1 isu; tidak ada batas maksimal jumlah isu. Judul lengkap maksimal 180 karakter. |
-| Judul singkat dan sorotan | Maksimal 85 dan 150 karakter. |
+| Judul singkat dan sorotan | Maksimal 85 dan 250 karakter. |
 | Cakupan | INDONESIA, ASIA, atau GLOBAL. |
 | Bagian naratif | Paragraf biasa; saran 1–2 paragraf per bagian. |
 | Daftar dan rujukan | Awalan `- `; sumber `[Judul](https://alamat)`. |

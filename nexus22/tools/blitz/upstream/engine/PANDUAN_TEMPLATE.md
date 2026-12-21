@@ -14,7 +14,8 @@ Gambar dan font ditanam ke dalam HTML, sehingga satu berkas `.html` dapat dibuka
 ## Aturan tata letak
 
 - Sorotan Utama memuat maksimal tiga isu dengan skor tertinggi. Daftar Isu dan pembahasan memuat seluruh isu tanpa batas; daftar yang panjang berlanjut ke halaman berikutnya.
-- Setiap isu dimulai pada halaman baru. Isi yang tidak muat berlanjut ke halaman tambahan dengan header dan footer yang sama.
+- Setiap isu menempati satu halaman. Ukuran teks dipilih otomatis (80-120% dari 9 pt) agar halaman terisi, dengan ruang aman 5 mm di atas footer. Jika pada ukuran terkecil masih tidak muat, isi berlanjut ke halaman tambahan dan editor menampilkan peringatan.
+- Semua banner sub judul berukuran sama (92,5 x 8,7 mm).
 - Elemen dengan `data-flow` boleh dipecah antarhalaman per paragraf, butir, atau baris. Satu paragraf yang lebih panjang dari satu halaman tidak dipecah.
 - Nomor isu 1-3 memakai gambar template; nomor berikutnya memakai font Anton yang serupa.
 - `Cakupan` tetap wajib di Markdown, tetapi tidak ditampilkan karena tidak ada pada template 2027.

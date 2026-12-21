@@ -13,7 +13,24 @@ else (() => {
   const main = document.querySelector('main'), key = decodeURIComponent(location.hash.slice(1));
   const status = text => { document.getElementById('status').textContent = text; };
   const bottom = node => node.getBoundingClientRect().bottom;
+  const CADANGAN = 5 / 25.4 * 96; // ruang aman 5 mm di atas footer: pemenggalan baris saat cetak bisa sedikit berbeda dari layar
   let dirty = false, stale = false, timer;
+
+  function merge(rest, block) {
+    rest.querySelectorAll('[data-flow]').forEach(flow => block.querySelector(`[data-flow="${flow.dataset.flow}"]`).append(...flow.childNodes));
+  }
+
+  // Pilih ukuran teks terbesar yang masih muat satu halaman, lalu bagi sisa ruang sebanding dengan tinggi tiap blok.
+  function fit(page) {
+    const content = page.querySelector('.isi'), blocks = [...content.children];
+    if (!blocks.length) return;
+    const sheet = page.classList.contains('sampul'), limit = bottom(content) - CADANGAN;
+    let scale = sheet ? 1.4 : 1.2;
+    const fits = () => { content.style.setProperty('--skala', scale.toFixed(2)); return bottom(blocks.at(-1)) <= limit; };
+    while (!fits() && scale > 0.8) scale -= 0.02;
+    const flexible = blocks.filter(block => block.matches('.lentur, .sorotan, .daftar'));
+    flexible.map(block => block.offsetHeight).forEach((height, i) => { flexible[i].style.flexGrow = height; });
+  }
 
   function split(block, limit) {
     const rest = block.cloneNode(true), moved = new Map();
@@ -37,12 +54,15 @@ else (() => {
     if (index < 0) return;
     // Potong isi blok bila wajib, atau bila memindahkannya utuh menyisakan lebih dari sepertiga halaman.
     const space = limit - blocks[index].getBoundingClientRect().top;
-    const rest = index === 0 || 'split' in blocks[index].dataset || space > content.clientHeight / 3 ? split(blocks[index], limit) : null;
-    if (index === 0 && !rest) page.classList.add('tumbuh'); // satu paragraf lebih panjang dari satu halaman
+    let rest = index === 0 || 'split' in blocks[index].dataset || space > content.clientHeight / 3 ? split(blocks[index], limit) : null;
+    const stuck = bottom(blocks[index]) > limit;
+    if (rest && index && stuck) { merge(rest, blocks[index]); rest = null; }
+    if (index === 0 && stuck) page.classList.add('tumbuh'); // satu paragraf lebih panjang dari satu halaman
     const move = blocks.slice(rest || index === 0 ? index + 1 : index);
     if (rest) move.unshift(rest);
     if (!move.length) return;
     const next = page.cloneNode(true);
+    move.forEach(block => { block.style.flexGrow = 0; });
     next.classList.add('lanjutan'); next.classList.remove('tumbuh');
     next.querySelector('.isi').replaceChildren(...move);
     page.after(next); fill(next);
@@ -53,16 +73,19 @@ else (() => {
     const selection = getSelection(), focus = document.activeElement, scroll = scrollY;
     const caret = selection.rangeCount ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
     let first;
+    main.querySelectorAll('[style]').forEach(node => node.removeAttribute('style')); // termasuk gaya sisipan browser saat mengedit
     main.querySelectorAll('.page').forEach(page => { // satukan kembali halaman lanjutan
       page.classList.remove('tumbuh');
       if (!page.classList.contains('lanjutan')) { first = page.querySelector('.isi'); return; }
       [...page.querySelector('.isi').children].forEach(block => {
         if (!('lanjutan' in block.dataset)) { first.append(block); return; }
-        block.querySelectorAll('[data-flow]').forEach(flow => first.lastElementChild.querySelector(`[data-flow="${flow.dataset.flow}"]`).append(...flow.childNodes));
+        merge(block, first.lastElementChild);
       });
       page.remove();
     });
-    [...main.children].forEach(fill);
+    [...main.children].forEach(page => { fit(page); fill(page); });
+    const long = [...main.querySelectorAll('.lanjutan.isu')].map(page => { while (page.classList.contains('lanjutan')) page = page.previousElementSibling; return page.querySelector('.nomor').textContent; });
+    document.getElementById('peringatan').textContent = long.length ? `Isu ${[...new Set(long)].join(', ')} melebihi 1 halaman. Ringkas teksnya.` : '';
     if (caret && focus.isContentEditable) {
       const host = (caret[0].nodeType === 1 ? caret[0] : caret[0].parentElement)?.closest('[contenteditable]');
       if (host?.isConnected) { host.focus({ preventScroll: true }); selection.setBaseAndExtent(...caret); }
@@ -82,8 +105,10 @@ else (() => {
 
   function save() {
     if (!key) { status('Ada perubahan. Klik Unduh HTML untuk menyimpannya.'); return; }
+    const copy = main.cloneNode(true);
+    copy.querySelectorAll('[style]').forEach(node => node.removeAttribute('style'));
     try {
-      localStorage.setItem(key, JSON.stringify({ title: document.title, body: main.innerHTML, edited: true }));
+      localStorage.setItem(key, JSON.stringify({ title: document.title, body: copy.innerHTML, edited: true }));
       dirty = false; status('Editan tersimpan di browser ini.');
     } catch (error) { status('Penyimpanan browser gagal. Unduh HTML agar editan tidak hilang.'); }
   }
@@ -118,5 +143,6 @@ else (() => {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     dirty = false; status('HTML diunduh.');
   };
-  document.fonts.ready.then(() => { badge(); paginate(); document.documentElement.dataset.siap = ''; });
+  // Tunggu font tertanam: mengukur dengan font pengganti membuat teks melewati footer.
+  Promise.all(['400 9pt "Nunito Sans"', '700 9pt "Nunito Sans"', '800 9pt "Nunito Sans"', '9pt "Anton Angka"'].map(font => document.fonts.load(font))).then(() => { badge(); paginate(); document.documentElement.dataset.siap = ''; });
 })();

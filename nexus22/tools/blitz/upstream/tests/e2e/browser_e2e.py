@@ -54,16 +54,16 @@ class BrowserTest(unittest.TestCase):
                     page.locator('#navGenerator').click();page.locator('#loadExample').click();expect(page.locator('#export')).to_be_enabled();
                     with page.expect_popup() as popup: page.locator('#export').click()
                     doc=popup.value;doc.on('pageerror',lambda error: errors.append(str(error)));doc.wait_for_selector('html[data-siap]')
-                    expect(doc.locator('.page')).to_have_count(5);expect(doc.locator('.cve .chip')).to_have_text('KRITIS')
+                    expect(doc.locator('.page')).to_have_count(5);expect(doc.locator('.cve .chip')).to_have_text('KRITIS');expect(doc.locator('#peringatan')).to_be_empty()
                     # Judul singkat tersinkron, label CVSS mengikuti editan, dan editan bertahan setelah muat ulang.
                     doc.locator('.daftar [data-sync=judul-1]').fill('Judul baru');expect(doc.locator('.kartu [data-sync=judul-1]')).to_have_text('Judul baru')
                     doc.locator('[data-cvss]').fill('5.0');expect(doc.locator('.cve .chip')).to_have_text('SEDANG')
                     # Isi panjang membuat halaman lanjutan; kursor tetap pada teks yang diketik, dan halaman menyatu lagi saat isi dipendekkan.
                     analysis=doc.locator('#isu-1 ~ .blok [data-flow=analisis]');analysis.click();doc.keyboard.press('Control+End')
                     for _ in range(30): doc.keyboard.press('Enter');doc.keyboard.insert_text('Kalimat tambahan. '*12)
-                    expect(doc.locator('.page.lanjutan')).not_to_have_count(0);doc.keyboard.insert_text('PENANDA')
+                    expect(doc.locator('.page.lanjutan')).not_to_have_count(0);expect(doc.locator('#peringatan')).to_contain_text('Isu #1 melebihi 1 halaman');doc.keyboard.insert_text('PENANDA')
                     self.assertIn('PENANDA',doc.evaluate('getSelection().anchorNode.textContent'))
-                    self.assertTrue(doc.evaluate("[...document.querySelectorAll('.isi')].every(c=>[...c.children].every(b=>b.getBoundingClientRect().bottom<=c.getBoundingClientRect().bottom+1.5))"))
+                    doc.wait_for_function("[...document.querySelectorAll('.isi')].every(c=>[...c.children].every(b=>b.getBoundingClientRect().bottom<=c.getBoundingClientRect().bottom+1.5))",timeout=5000)
                     self.assertEqual(doc.evaluate("[...document.querySelectorAll('[data-flow=analisis]')].map(n=>n.textContent).join('').split('Kalimat tambahan.').length-1"),360)
                     expect(doc.locator('#status')).to_contain_text('tersimpan');doc.reload();doc.wait_for_selector('html[data-siap]')
                     expect(doc.locator('.kartu [data-sync=judul-1]')).to_have_text('Judul baru');expect(doc.locator('.page.lanjutan')).not_to_have_count(0)

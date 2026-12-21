@@ -59,7 +59,7 @@ def parse_markdown(text):
         m=field_map(parts[0].splitlines(),['Judul singkat','Arahan','Cakupan','Sorotan',*SCORES],ctx)
         require(m['Arahan'] in ACTIONS,ctx+': arahan tidak valid')
         require(m['Cakupan'] in ['INDONESIA','ASIA','GLOBAL'],ctx+': cakupan tidak valid')
-        require(len(m['Judul singkat'])<=85 and len(m['Sorotan'])<=150,ctx+': judul singkat maksimal 85 karakter, sorotan maksimal 150')
+        require(len(m['Judul singkat'])<=85 and len(m['Sorotan'])<=250,ctx+': judul singkat maksimal 85 karakter, sorotan maksimal 250')
         scores=[]
         for key in SCORES:
             require(m[key] in ['1','2','3'],ctx+f': {key} harus 1, 2, atau 3'); scores.append(int(m[key]))

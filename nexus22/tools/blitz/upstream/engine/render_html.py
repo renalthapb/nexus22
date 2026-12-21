@@ -89,7 +89,7 @@ def issue(edition, item, k):
                 f'<div class="blok lentur">{banner("j-kaitan", "Kaitan dengan Indonesia")}{flow("div", "kotak garis", s["Kaitan dengan Indonesia"], "kaitan")}</div>'
                 f'<div class="blok lentur">{banner("j-analisis", "Analisis")}{flow("div", "kotak garis", s["Analisis"], "analisis")}</div>'
                 + (cve(item['sections']['Rincian kerentanan']) if 'Rincian kerentanan' in item['sections'] else '') +
-                f'<div class="blok baris lentur"><div class="kolom lebar">{banner("j-rekomendasi", "Rekomendasi Tindakan")}{flow("ul", "kotak warna", s["Rekomendasi tindakan"], "rekomendasi")}</div>'
+                f'<div class="blok baris lentur"><div class="kolom">{banner("j-rekomendasi", "Rekomendasi Tindakan")}{flow("ul", "kotak warna", s["Rekomendasi tindakan"], "rekomendasi")}</div>'
                 f'<div class="kolom">{banner("j-prioritas", "Penilaian Prioritas")}<dl class="skor">{scores}<dt>TOTAL</dt><dd>{item["total"]} / 15</dd></dl></div></div>'
                 f'<div class="blok sumber" data-split>{image("j-sumber", "Sumber Rujukan", "h2")}{flow("ul", "", sources, "sumber")}</div>')
 
@@ -113,7 +113,7 @@ def assets():
 def render_page(body='', title='Cyber Blitz'):
     css, js = assets()
     return (f'<!doctype html>\n<html lang="id"><head><meta charset="utf-8"><title>{escape(title)}</title><style>{css}</style></head><body>'
-            '<div class="alat"><span id="status" role="status">Klik teks untuk mengedit.</span><button id="unduh">Unduh HTML</button>'
+            '<div class="alat"><span id="status" role="status">Klik teks untuk mengedit.</span><span id="peringatan" role="alert"></span><button id="unduh">Unduh HTML</button>'
             f'<button id="cetak" class="utama">Ekspor PDF</button></div><main>{body}</main><script>{js}</script></body></html>')
 
 

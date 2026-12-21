@@ -45,7 +45,7 @@ Aplikasi dapat menyediakan editor Markdown atau formulir yang mengekspor Markdow
 ## Aturan pengisian
 
 - Edisi maksimal 20 karakter dan tanggal format `YYYY-MM-DD`; nama hari dan bulan ditampilkan otomatis dalam bahasa Indonesia.
-- Setiap edisi berisi minimal satu isu; tidak ada batas maksimal jumlah isu. Judul lengkap maksimal 180 karakter; judul singkat maksimal 85 karakter; sorotan maksimal 150 karakter. Jaga isi tetap proporsional (saran 2–4 poin perkembangan, 2–4 rekomendasi, 1–2 paragraf untuk setiap bagian naratif).
+- Setiap edisi berisi minimal satu isu; tidak ada batas maksimal jumlah isu. Judul lengkap maksimal 180 karakter; judul singkat maksimal 85 karakter; sorotan maksimal 250 karakter. Jaga isi tetap proporsional agar setiap isu muat satu halaman; rentang jumlah kata tercantum pada `prompt_ai.md`.
 - Arahan tindakan harus salah satu dari `TANGANI SEGERA`, `TINDAK LANJUT`, `PANTAU`. Arahan dipilih analis, bukan otomatis ditentukan oleh skor.
 - Cakupan: `INDONESIA`, `ASIA`, `GLOBAL`.
 - Lima skor wajib diisi dengan angka 1, 2, atau 3. Total otomatis: 13–15 SANGAT TINGGI; 10–12 TINGGI; 5–9 SEDANG. Lihat halaman Panduan Membaca untuk rubrik penilaian.
