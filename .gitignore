@@ -14,3 +14,4 @@ models/
 .nexus22-ui-backup/
 .nexus22-theme-backup/
 .nexus22-update-backup/
+path_to_hf_models/

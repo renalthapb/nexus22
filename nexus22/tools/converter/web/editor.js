@@ -22,8 +22,11 @@ function choices(parent, list, name, type, selected) {
   }
 }
 function update() {
-  const name = $("file").files[0]?.name.toLowerCase() || "";
-  const txt = name.endsWith(".txt"), docx = name.endsWith(".docx");
+  const files = [...$("file").files], names = files.map(f => f.name.toLowerCase());
+  const batch = files.length > 1;
+  // With several files, PDF options apply as long as one of them is a PDF.
+  const txt = names.length > 0 && names.every(n => n.endsWith(".txt"));
+  const docx = names.length > 0 && !txt && !names.some(n => n.endsWith(".pdf"));
   $("preset-field").disabled = txt || docx;
   const formats = [...document.querySelectorAll('input[name="outputs"]')];
   for (const f of formats) {
@@ -34,15 +37,16 @@ function update() {
   const html = formats.find(f => f.value === "html"), split = formats.find(f => f.value === "html_split_page");
   if (!txt) { html.disabled = split.checked; split.disabled = html.checked; }
   $("info").textContent = txt ? "TXT dibaca langsung tanpa OCR." : docx ? "DOCX menggunakan backend native; preset PDF tidak diterapkan." : config?.docling === false ? "Docling CLI belum tersedia." : "PDF menggunakan preset yang dipilih. AI Vision dapat lambat pada CPU.";
+  if (batch && !txt && names.some(n => n.endsWith(".txt"))) $("info").textContent += " TXT dalam batch hanya diekspor ke Markdown/Plain Text.";
   const count = formats.filter(f => f.checked && !f.disabled).length;
-  const file = $("file").files[0];
-  $("file-name").textContent = file ? file.name : "Choose a document";
-  $("file-meta").textContent = file ? `${(file.size / 1024 / 1024).toFixed(2)} MB · Click to replace` : "PDF, DOCX, TXT · Max 20 MB";
+  const size = files.reduce((sum, f) => sum + f.size, 0);
+  $("file-name").textContent = batch ? `${files.length} documents · Batch ZIP` : files[0]?.name || "Choose documents";
+  $("file-meta").textContent = files.length ? `${(size / 1024 / 1024).toFixed(2)} MB · Click to replace` : "PDF, DOCX, TXT · Max 20 MB each · Up to 10 files";
   $("output-count").textContent = `${count} selected`;
   const preset = config?.presets.find(p => p.id === document.querySelector('input[name="preset"]:checked')?.value);
   $("summary").textContent = `${txt || docx ? "Native document" : preset?.label || "Select preset"} · ${count} output${count===1?"":"s"}`;
-  $("convert").textContent = busy ? "Converting…" : `Convert to ${count} format${count===1?"":"s"} ↗`;
-  $("convert").disabled = busy || !file || !config || (!txt && !config.docling) || !formats.some(f => f.checked && !f.disabled);
+  $("convert").textContent = busy ? "Converting…" : batch ? `Convert ${files.length} documents to ZIP ↗` : `Convert to ${count} format${count===1?"":"s"} ↗`;
+  $("convert").disabled = busy || !files.length || !config || (!txt && !config.docling) || !formats.some(f => f.checked && !f.disabled);
 }
 function clearDownloads() {
   for (const url of urls) URL.revokeObjectURL(url);
@@ -99,7 +103,7 @@ function errorMessage(text) {
     return data.detail || data.message || "Permintaan gagal.";
   } catch { return text || "Permintaan gagal."; }
 }
-function submitConversion(form, onEvent, done) {
+function submitConversion(form, url, onEvent, done) {
   const xhr = new XMLHttpRequest();
   let consumed = 0, buffer = "", settled = false;
   const fail = error => {
@@ -121,7 +125,7 @@ function submitConversion(form, onEvent, done) {
       onEvent(event);
     }
   };
-  request = xhr; xhr.open("POST", "convert/stream");
+  request = xhr; xhr.open("POST", url);
   xhr.upload.onprogress = event => {
     if (settled || !event.lengthComputable) return;
     showProgress("MENGUNGGAH", "Mengunggah dokumen…", (event.loaded / event.total) * 10,
@@ -161,18 +165,37 @@ $("form").onchange = () => {
 $("form").onsubmit = event => {
   event.preventDefault();
   if (busy || !config) return;
-  const version = revision, file = $("file").files[0];
-  if (!file) return;
-  if (file.size > 20 * 1024 ** 2) return showStatus($("status"), "Ukuran maksimum 20 MB.", true);
+  const version = revision, files = [...$("file").files], batch = files.length > 1;
+  if (!files.length) return;
+  if (files.length > 10) return showStatus($("status"), "Batch maksimum 10 dokumen.", true);
+  const large = files.find(f => f.size > 20 * 1024 ** 2);
+  if (large) return showStatus($("status"), batch ? `${large.name}: ukuran maksimum 20 MB.` : "Ukuran maksimum 20 MB.", true);
+  if (files.reduce((sum, f) => sum + f.size, 0) > 100 * 1024 ** 2) return showStatus($("status"), "Total ukuran batch maksimum 100 MB.", true);
   const form = new FormData($("form"));
   if (!form.getAll("outputs").length) return showStatus($("status"), "Pilih minimal satu format.", true);
+  if (batch) { form.delete("file"); for (const f of files) form.append("files", f); }
   $("result").hidden = true; clearDownloads(); busy = true; update();
   showStatus($("status"), "");
   showProgress("MENGUNGGAH", "Mengunggah dokumen…", 0, "Berkas sedang dikirim ke server lokal.");
-  const state = {result:null, error:null};
-  submitConversion(form, event => {
+  const state = {result:null, error:null, count:0, started:0, name:""};
+  // Batch progress: each document owns an equal share of the 10-95% range,
+  // in the order the server starts them (TXT first, then PDF and DOCX).
+  const batchPercent = done => 10 + (state.started - 1 + done) / state.count * 85;
+  const batchLabel = () => `Dokumen ${state.started}/${state.count} · ${state.name}`;
+  submitConversion(form, batch ? "convert/batch/stream" : "convert/stream", event => {
     if (revision !== version) return;
-    if (event.type === "start") {
+    if (event.type === "start" && event.batch) {
+      state.count = event.count;
+      showProgress("MEMPROSES", `Memproses ${event.count} dokumen…`, 10,
+        "Docling memuat model sekali untuk seluruh batch; hasilnya digabung dalam satu ZIP.");
+    } else if (event.type === "file") {
+      state.started++; state.name = event.name;
+      showProgress("MEMPROSES", batchLabel(), batchPercent(0),
+        event.pages ? `${event.pages} halaman · menunggu progres pertama.` : "Menunggu progres pertama.");
+    } else if (event.type === "file_error") {
+      $("progress-note").hidden = false;
+      $("progress-note").textContent = `${event.name} gagal: ${event.message}`;
+    } else if (event.type === "start") {
       const pages = event.pages ? `${event.pages} halaman · ` : "";
       showProgress("MEMPROSES", "Memproses dokumen…", 10,
         `${pages}Docling berjalan lokal; menunggu progres pertama.`);
@@ -207,6 +230,7 @@ $("form").onsubmit = event => {
         $("progress-note").hidden = false;
         $("progress-note").textContent = "Docling sedang memproses dokumen.";
       }
+      if (state.started) { setProgressValue(batchPercent(raw / 100)); $("progress-label").textContent = batchLabel(); }
     } else if (event.type === "error") {
       state.error = event.message || "Konversi gagal.";
     } else if (event.type === "result") {
@@ -233,7 +257,9 @@ $("form").onsubmit = event => {
           $("progress-stage").textContent = "SELESAI";
           $("progress-label").textContent = "Konversi selesai";
           $("progress-note").hidden = true;
-          showStatus($("status"), ["Selesai menggunakan " + state.result.engine + ".",
+          showStatus($("status"), [state.count
+            ? `Selesai: ${state.result.converted} dari ${state.result.count} dokumen dikonversi menggunakan ${state.result.engine}.`
+            : "Selesai menggunakan " + state.result.engine + ".",
             ...(state.result.notes || [])].join("\n"));
           $("result").scrollIntoView();
         } catch (renderError) {
