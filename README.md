@@ -244,7 +244,7 @@ Kode dan aset bawaan modul tersedia di `nexus22/tools/blitz/upstream/`.
 
 ## Konverter Markdown
 
-Document Converter tetap menggunakan endpoint `/alat/markdown/` untuk kompatibilitas. PDF dan DOCX diproses oleh executable Docling CLI dari virtual environment aplikasi. TXT UTF-8 dibaca langsung. Hasil Markdown dapat disunting di browser.
+Document Converter tetap menggunakan endpoint `/alat/markdown/` untuk kompatibilitas. PDF dan DOCX diproses oleh executable Docling CLI dari virtual environment aplikasi. TXT UTF-8 dibaca langsung. Hasil Markdown dapat disunting di browser. Pilih beberapa berkas sekaligus (maksimum 10, 20 MB per berkas, total 100 MB) untuk batch convert: dokumen dikonversi berurutan dan hasilnya langsung tersedia sebagai satu ZIP, satu folder per dokumen.
 
 | Preset PDF | Pipeline | OCR | Tabel | Gambar |
 | --- | --- | --- | --- | --- |

@@ -1,9 +1,11 @@
+import base64
 import json
 import os
 import tempfile
 import unittest
 from unittest.mock import patch
 from io import BytesIO
+from zipfile import ZipFile
 
 from docx import Document
 from fastapi.testclient import TestClient
@@ -108,3 +110,67 @@ class Workflows(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         events = [json.loads(line) for line in response.text.splitlines() if line]
         self.assertEqual(events[-1], {"type": "error", "status": 422, "message": "gagal"})
+
+    def batch(self, files, outputs="md"):
+        response = self.client.post("/alat/markdown/convert/batch/stream", data={"outputs": outputs},
+                                    files=[("files", item) for item in files])
+        self.assertEqual(response.status_code, 200)
+        return [json.loads(line) for line in response.text.splitlines() if line]
+
+    def test_batch_zips_each_document_and_reports_failures(self):
+        def fake(paths, engine='auto', *, preset=None, outputs=None, sinks, progress=None):
+            errors = []
+            for index, (source, sink) in enumerate(zip(paths, sinks)):
+                if source.name == "rusak.pdf":
+                    errors.append("gagal")
+                    continue
+                progress(index, 50, 1, 2)
+                output = source.parent / "out"
+                (output / "gambar").mkdir(parents=True)
+                files = [output / (source.stem + ".md"), output / "gambar" / "1.png"]
+                files[0].write_bytes(source.read_bytes())
+                files[1].write_bytes(b"png")
+                sink(output, files)
+                errors.append(None)
+            return errors
+
+        with patch.object(converter, "convert_batch", side_effect=fake):
+            events = self.batch([("a.pdf", b"satu"), ("sub/a.pdf", b"dua"), ("rusak.pdf", b"x")])
+        self.assertEqual(events[0], {"type": "start", "batch": True, "count": 3,
+                                     "progress": events[0]["progress"]})
+        self.assertIn({"type": "file", "index": 1, "name": "a.pdf"}, events)
+        self.assertIn({"type": "progress", "percent": 50, "completed": 1, "total": 2, "index": 1}, events)
+        self.assertIn({"type": "file_error", "index": 2, "name": "rusak.pdf", "message": "gagal"}, events)
+        result = events[-1]["result"]
+        self.assertEqual((result["count"], result["converted"], result["failed"]), (3, 2, 1))
+        self.assertEqual(result["notes"], ["rusak.pdf: gagal"])
+        with ZipFile(BytesIO(base64.b64decode(result["archive"]["base64"]))) as archive:
+            # Same-named documents get unique stems, which Docling needs in one run.
+            self.assertEqual(sorted(archive.namelist()),
+                             ["a (2)/a (2).md", "a (2)/gambar/1.png", "a/a.md", "a/gambar/1.png"])
+            self.assertEqual(archive.read("a (2)/a (2).md"), b"dua")
+
+    def test_batch_txt_round_trip_limits_outputs(self):
+        events = self.batch([("satu.txt", b"# Satu\n"), ("dua.txt", b"# Dua\n")], outputs=["md", "json"])
+        result = events[-1]["result"]
+        self.assertEqual(result["engine"], "Pembacaan TXT")
+        with ZipFile(BytesIO(base64.b64decode(result["archive"]["base64"]))) as archive:
+            self.assertEqual(sorted(archive.namelist()), ["dua/dua.md", "satu/satu.md"])
+
+    def test_batch_reports_error_when_every_document_fails(self):
+        with patch.object(converter, "convert_batch", return_value=["gagal", "gagal"]):
+            events = self.batch([("a.pdf", b"x"), ("b.pdf", b"y")])
+        self.assertEqual(events[-1], {"type": "error", "status": 422,
+                                      "message": "Semua dokumen gagal dikonversi.\na.pdf: gagal\nb.pdf: gagal"})
+
+    def test_batch_rejects_invalid_requests(self):
+        url = "/alat/markdown/convert/batch/stream"
+        for files, status in [([("a.exe", b"x"), ("b.pdf", b"x")], 415),
+                              ([("a.pdf", b"x"), ("b.pdf", b"")], 422),
+                              ([(f"{i}.pdf", b"x") for i in range(11)], 422)]:
+            with self.subTest(status=status, count=len(files)):
+                response = self.client.post(url, data={"outputs": "md"},
+                                            files=[("files", item) for item in files])
+                self.assertEqual(response.status_code, status)
+        self.assertTrue(converter.slots.acquire(blocking=False))
+        converter.slots.release()

@@ -22,6 +22,8 @@ class DoclingCliTests(unittest.TestCase):
         self.source = self.root / 'input.pdf'
         self.source.touch()
         self.enterContext(patch.object(extract, 'docling_executable', return_value=self.exe))
+        # Default to a single slot so per-process threads equal the CPU budget.
+        os.environ['NEXUS22_CONVERTER_SLOTS'] = '1'
 
     def command(self):
         return extract.build_command(self.exe, self.source, self.root, extract.ConverterSettings.load())
@@ -180,6 +182,61 @@ class DoclingCliTests(unittest.TestCase):
         cmd = extract.build_command(self.exe, self.source, self.root,
                                     extract.ConverterSettings.load(), ('md',), progress=True)
         self.assertIn('--progress', cmd)
+
+    def test_many_documents_share_one_run(self):
+        runner = self.root / 'runner.py'
+        runner.write_text(
+            "import json, pathlib, sys\n"
+            "args = sys.argv[1:]\n"
+            "output = pathlib.Path(args[args.index('--output') + 1])\n"
+            "sources = [pathlib.Path(a) for a in args[1:args.index('--output')]]\n"
+            "def say(n, src, **event):\n"
+            "    event.update(document_index=n, document_name=src.name)\n"
+            "    print('@@nexus22-progress@@ ' + json.dumps(event), file=sys.stderr, flush=True)\n"
+            "for n, src in enumerate(sources, 1):\n"
+            "    if src.stem == 'rusak':\n"
+            "        say(n, src, event='document_completed', status='failure')\n"
+            "        continue\n"
+            "    say(n, src, event='page_completed', completed_pages=1, total_pages=1)\n"
+            "    (output / (src.stem + '.md')).write_text('isi ' + src.stem, encoding='utf-8')\n"
+            "    (output / (src.stem + '_artifacts')).mkdir()\n"
+            "    (output / (src.stem + '_artifacts') / 'gambar.png').write_bytes(b'png')\n"
+            "    say(n, src, event='document_completed', status='success')\n"
+            "sys.exit(1)\n",
+            encoding='utf-8')
+        paths = [self.root / name for name in ('a.pdf', 'a (2).pdf', 'rusak.pdf')]
+        for path in paths:
+            path.touch()
+        received = [{} for _ in paths]
+
+        def sink(index):
+            def collect(output, files):
+                received[index].update({p.relative_to(output).as_posix(): p.read_bytes() for p in files})
+            return collect
+
+        seen = []
+        with patch.object(extract, 'docling_progress_supported', return_value=True), \
+                patch.object(extract, 'PROGRESS_RUNNER', runner):
+            errors = extract.convert_many_with_docling_cli(
+                paths, extract.ConverterSettings.load(), ('md',), [sink(i) for i in range(3)],
+                lambda index, percent, **fields: seen.append((index, percent)))
+        self.assertEqual(errors[:2], [None, None])
+        self.assertIn('gagal', errors[2])
+        # Each document keeps only its own outputs, even when one stem prefixes another.
+        self.assertEqual(received[0], {'a.md': b'isi a', 'a_artifacts/gambar.png': b'png'})
+        self.assertEqual(received[1], {'a (2).md': b'isi a (2)', 'a (2)_artifacts/gambar.png': b'png'})
+        self.assertEqual(received[2], {})
+        self.assertEqual(seen, [(0, 90.0), (0, 100.0), (1, 90.0), (1, 100.0), (2, 100.0)])
+
+    def test_build_command_accepts_several_sources(self):
+        docx = self.root / 'input.docx'
+        docx.touch()
+        cmd = extract.build_command(self.exe, [docx, self.source], self.root,
+                                    extract.ConverterSettings.load())
+        self.assertEqual(cmd[2:4], [str(docx.resolve()), str(self.source.resolve())])
+        self.assertIn('--pipeline', cmd)
+        self.assertNotIn('--pipeline', extract.build_command(
+            self.exe, [docx], self.root, extract.ConverterSettings.load()))
 
     def test_progress_tracker_never_regresses(self):
         seen = []

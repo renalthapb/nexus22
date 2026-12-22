@@ -202,7 +202,7 @@ def _pump(stream, chunks, parser=None):
         parser(buffer)
 
 
-def run_docling_with_progress(cmd, env, cwd, timeout, progress):
+def run_docling_with_progress(cmd, env, cwd, timeout, on_event):
     """Run the Docling CLI through the progress shim and forward its events."""
     if not PROGRESS_RUNNER.is_file():
         raise OSError('Docling progress runner tidak ditemukan.')
@@ -211,12 +211,11 @@ def run_docling_with_progress(cmd, env, cwd, timeout, progress):
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     stdout, stderr = [], []
-    tracker = ProgressTracker(progress)
 
     def report(text):
         event = parse_progress_event(text)
         if event:
-            tracker(event)
+            on_event(event)
 
     readers = [Thread(target=_pump, args=(process.stdout, stdout), daemon=True),
                Thread(target=_pump, args=(process.stderr, stderr, report), daemon=True)]
@@ -385,7 +384,7 @@ class ConverterSettings:
             ocr=boolean('DOCLING_OCR_ENABLED', True),
             full_page_ocr=boolean('DOCLING_FULL_PAGE_OCR', False),
             device=choice('DOCLING_DEVICE', 'cpu', ('auto', 'cpu', 'cuda', 'mps', 'xpu')),
-            threads=positive_int('DOCLING_CPU_THREADS', 4),
+            threads=thread_budget(),
             artifacts_path=artifacts,
             timeout=positive_int('NEXUS22_CONVERTER_TIMEOUT', 1800),
             log_level=choice('NEXUS22_CONVERTER_LOG_LEVEL', 'info', ('debug', 'info', 'warning', 'error')).upper(),
@@ -402,7 +401,9 @@ class ConverterSettings:
 
 def build_command(executable, source, output, settings, outputs=('md',), progress=False):
     outputs = validate_outputs(outputs)
-    cmd = [str(executable), 'convert', str(source.resolve()),
+    # A batch passes several sources; Docling converts them in one run.
+    sources = list(source) if isinstance(source, (list, tuple)) else [source]
+    cmd = [str(executable), 'convert', *(str(path.resolve()) for path in sources),
            '--output', str(output.resolve()), '--device', settings.device,
            '--num-threads', str(settings.threads), '--no-enable-remote-services',
            '--no-allow-external-plugins', '--image-export-mode', settings.image_mode]
@@ -419,7 +420,7 @@ def build_command(executable, source, output, settings, outputs=('md',), progres
             raise ConversionError('DOCLING_ARTIFACTS_PATH bukan direktori model yang tersedia.')
         cmd += ['--artifacts-path', str(settings.artifacts_path)]
     # PDF-specific flags are not used for DOCX's native backend.
-    if source.suffix.lower() == '.pdf':
+    if any(path.suffix.lower() == '.pdf' for path in sources):
         cmd += ['--pipeline', settings.pipeline]
         if settings.pipeline == 'vlm':
             if not settings.vlm_model:
@@ -467,14 +468,9 @@ def model_environment(settings):
     return env
 
 
-def convert_with_docling_cli(path, settings=None, outputs=None, progress=None):
-    # Preserve legacy callers returning a Markdown string when outputs is omitted.
-    legacy = outputs is None
-    outputs = validate_outputs(('md',) if legacy else outputs)
-    path = Path(path).resolve()
-    settings = settings or ConverterSettings.load()
-    executable = docling_executable()
-    if not executable.is_file():
+def _docling_environment(settings, progress):
+    """Return the subprocess environment and whether progress events are used."""
+    if not docling_executable().is_file():
         raise ConversionError('Docling CLI tidak ditemukan. Jalankan uv sync --extra docling.')
     env = model_environment(settings)
     LOGGER.info('Docling model mode: %s; HF_HOME=%s',
@@ -485,46 +481,66 @@ def convert_with_docling_cli(path, settings=None, outputs=None, progress=None):
     if use_progress:
         env = {**env, 'NO_COLOR': '1', 'PYTHONUNBUFFERED': '1',
                'PYTHONIOENCODING': 'utf-8'}
+    return env, use_progress
+
+
+def _run_docling(cmd, env, cwd, settings, on_event=None):
+    LOGGER.info('Docling CLI: %s', cmd)
+    try:
+        if on_event:
+            result = run_docling_with_progress(cmd, env, cwd, settings.timeout, on_event)
+        else:
+            result = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True,
+                                    encoding='utf-8', errors='replace', timeout=settings.timeout)
+    except ConversionTimeout:
+        raise
+    except subprocess.TimeoutExpired as exc:
+        raise ConversionTimeout(f'Konversi melebihi {settings.timeout} detik.') from exc
+    except OSError as exc:
+        LOGGER.exception('Unable to start Docling CLI')
+        raise ConversionError('Docling CLI tidak dapat dijalankan. Periksa log server.') from exc
+    if result.stderr:
+        LOGGER.log(logging.WARNING if result.returncode else logging.INFO, '%s', result.stderr[-12000:])
+    return result
+
+
+def _failure_message(result, settings):
+    diagnostic = (result.stderr + '\n' + result.stdout).strip()
+    if 'artifacts not found or incomplete' in diagnostic.lower():
+        message = ('Model RapidOCR belum lengkap. Periksa akses internet, cache dan log server.'
+                   if settings.auto_download else
+                   'Model RapidOCR belum lengkap. Periksa DOCLING_ARTIFACTS_PATH dan unduh model sesuai log server.')
+    elif any(token in diagnostic.lower() for token in ('model.safetensors', 'pytorch_model.bin', 'localentrynotfounderror', 'offlinemodeisenabled')):
+        message = ('Bobot model Docling tidak tersedia. Periksa akses internet dan cache model.'
+                   if settings.auto_download else
+                   'Bobot model Docling tidak tersedia di direktori lokal. Periksa artifacts path atau aktifkan DOCLING_AUTO_DOWNLOAD.')
+    else:
+        message = f'Docling CLI gagal (exit code {result.returncode}). Periksa log server.'
+    if settings.debug_errors:
+        message += '\n' + diagnostic[-4000:]
+    return message
+
+
+def convert_with_docling_cli(path, settings=None, outputs=None, progress=None, sink=None):
+    # Preserve legacy callers returning a Markdown string when outputs is omitted.
+    legacy = outputs is None
+    outputs = validate_outputs(('md',) if legacy else outputs)
+    path = Path(path).resolve()
+    settings = settings or ConverterSettings.load()
+    env, use_progress = _docling_environment(settings, progress)
     with TemporaryDirectory(prefix='docling-output-') as temp:
         output = Path(temp)
-        cmd = build_command(executable, path, output, settings, outputs, progress=use_progress)
-        LOGGER.info('Docling CLI: %s', cmd)
-        try:
-            if use_progress:
-                result = run_docling_with_progress(cmd, env, output, settings.timeout, progress)
-            else:
-                result = subprocess.run(cmd, env=env, cwd=output, capture_output=True, text=True,
-                                        encoding='utf-8', errors='replace', timeout=settings.timeout)
-        except ConversionTimeout:
-            raise
-        except subprocess.TimeoutExpired as exc:
-            raise ConversionTimeout(f'Konversi melebihi {settings.timeout} detik.') from exc
-        except OSError as exc:
-            LOGGER.exception('Unable to start Docling CLI')
-            raise ConversionError('Docling CLI tidak dapat dijalankan. Periksa log server.') from exc
-        if result.stderr:
-            LOGGER.log(logging.WARNING if result.returncode else logging.INFO, '%s', result.stderr[-12000:])
+        cmd = build_command(docling_executable(), path, output, settings, outputs, progress=use_progress)
+        result = _run_docling(cmd, env, output, settings,
+                              ProgressTracker(progress) if use_progress else None)
         if result.returncode != 0:
-            diagnostic = (result.stderr + '\n' + result.stdout).strip()
-            if 'artifacts not found or incomplete' in diagnostic.lower():
-                message = ('Model RapidOCR belum lengkap. Periksa akses internet, cache dan log server.'
-                           if settings.auto_download else
-                           'Model RapidOCR belum lengkap. Periksa DOCLING_ARTIFACTS_PATH dan unduh model sesuai log server.')
-            elif any(token in diagnostic.lower() for token in ('model.safetensors', 'pytorch_model.bin', 'localentrynotfounderror', 'offlinemodeisenabled')):
-                message = ('Bobot model Docling tidak tersedia. Periksa akses internet dan cache model.'
-                           if settings.auto_download else
-                           'Bobot model Docling tidak tersedia di direktori lokal. Periksa artifacts path atau aktifkan DOCLING_AUTO_DOWNLOAD.')
-            else:
-                message = f'Docling CLI gagal (exit code {result.returncode}). Periksa log server.'
-            if settings.debug_errors:
-                message += '\n' + diagnostic[-4000:]
-            raise ConversionError(message)
+            raise ConversionError(_failure_message(result, settings))
         if legacy:
             md = output / f'{path.stem}.md'
             if not md.is_file():
                 raise ConversionError('Docling CLI tidak menghasilkan berkas Markdown.')
             return md.read_text(encoding='utf-8')
-        return collect_outputs(output, path.stem, outputs, settings)
+        return collect_outputs(output, path.stem, outputs, settings, sink)
 
 
 def encoded_file(name, data, fmt):
@@ -532,7 +548,7 @@ def encoded_file(name, data, fmt):
             'base64': base64.b64encode(data).decode('ascii')}
 
 
-def collect_outputs(output, stem, outputs, settings):
+def collect_outputs(output, stem, outputs, settings, sink=None):
     files = [p for p in output.rglob('*') if p.is_file() and not p.is_symlink()]
     if sum(p.stat().st_size for p in files) > settings.max_output_mb * 1024**2:
         raise ConversionError(f'Hasil ekspor melebihi batas {settings.max_output_mb} MiB.')
@@ -546,6 +562,10 @@ def collect_outputs(output, stem, outputs, settings):
     if markdown is not None and not markdown.strip():
         raise ConversionError('Tidak ada teks yang dapat diekspor ke Markdown.')
     result = {'markdown': markdown, 'notes': [], 'files': [], 'archive': None}
+    if sink:
+        # The caller copies the files itself (batch ZIP); skip the base64 copies.
+        sink(output, files)
+        return result
     # Referenced assets must be downloaded alongside their documents. Keep paths intact.
     has_assets = any(p not in [item[1] for item in primary] for p in files)
     if has_assets:
@@ -571,7 +591,8 @@ def check_docx(path):
         raise ConversionError('Paket DOCX rusak atau formatnya tidak sesuai.') from exc
 
 
-def convert(path, engine='auto', settings=None, *, preset=None, outputs=None, progress=None):
+def convert(path, engine='auto', settings=None, *, preset=None, outputs=None, progress=None,
+            sink=None):
     path = Path(path)
     suffix = path.suffix.lower()
     multi = outputs is not None or preset is not None
@@ -605,18 +626,139 @@ def convert(path, engine='auto', settings=None, *, preset=None, outputs=None, pr
                 directory = Path(temp)
                 for fmt in outputs:
                     (directory / (path.stem + OUTPUT_FORMATS[fmt][1])).write_text(content, encoding='utf-8')
-                return collect_outputs(directory, path.stem, outputs, replace(settings, image_mode='placeholder'))
+                return collect_outputs(directory, path.stem, outputs,
+                                       replace(settings, image_mode='placeholder'), sink)
     else:
         if engine == 'light':
             raise ConversionError('PDF dan DOCX wajib menggunakan Docling CLI.')
         if suffix == '.docx':
             check_docx(path)
         if multi:
-            return convert_with_docling_cli(path, settings, outputs, progress=progress)
+            return convert_with_docling_cli(path, settings, outputs, progress=progress, sink=sink)
         content = convert_with_docling_cli(path, settings or ConverterSettings.load())
     if not content.strip():
         raise ConversionError('Tidak ada teks yang dapat diekspor.')
     return {'markdown': content.rstrip() + '\n', 'notes': []}
+
+
+def _output_owner(name, stems):
+    """Index of the document an output entry belongs to (longest matching stem)."""
+    owner = None
+    for index, stem in enumerate(stems):
+        # Docling names outputs ``<stem>.<ext>`` and assets ``<stem>_artifacts``.
+        if name.startswith(stem) and name[len(stem):][:1] in ('.', '_') and (
+                owner is None or len(stem) > len(stems[owner])):
+            owner = index
+    return owner
+
+
+def convert_many_with_docling_cli(paths, settings, outputs, sinks, progress=None):
+    """Convert several documents in one Docling CLI run.
+
+    Starting Docling and loading its models takes about 20 s, often more than a
+    short document itself, so a batch pays it once instead of per document.
+    Stems must be unique: Docling writes every document into one folder. Each
+    converted document goes to its sink; the result is one error message per
+    path, ``None`` when it succeeded. ``progress`` receives the path index first.
+    """
+    outputs = validate_outputs(outputs)
+    paths = [Path(path).resolve() for path in paths]
+    stems = [path.stem for path in paths]
+    env, use_progress = _docling_environment(settings, progress)
+    trackers = [ProgressTracker(lambda *args, index=index, **fields: progress(index, *args, **fields))
+                for index in range(len(paths))] if use_progress else []
+    statuses = {}
+
+    def on_event(event):
+        # Docling numbers documents from 1, in the order they were passed.
+        index = _integer(event.get('document_index')) - 1
+        if 0 <= index < len(paths):
+            if event.get('event') == 'document_completed':
+                statuses[index] = event.get('status')
+            trackers[index](event)
+
+    with TemporaryDirectory(prefix='docling-output-') as temp:
+        output = Path(temp) / 'output'
+        output.mkdir()
+        # The per-document timeout applies to each document in the run.
+        run_settings = replace(settings, timeout=settings.timeout * len(paths))
+        cmd = build_command(docling_executable(), paths, output, settings, outputs,
+                            progress=use_progress)
+        result = _run_docling(cmd, env, output, run_settings, on_event if use_progress else None)
+        # A failed document makes the exit code non-zero while the others still
+        # convert, so judge every document by its own status and outputs.
+        failure = _failure_message(result, settings) if result.returncode else None
+        folders = [Path(temp) / str(index) for index in range(len(paths))]
+        for folder in folders:
+            folder.mkdir()
+        for entry in list(output.iterdir()):
+            owner = _output_owner(entry.name, stems)
+            if owner is not None:
+                entry.rename(folders[owner] / entry.name)
+        errors = []
+        for index, folder in enumerate(folders):
+            if statuses.get(index) == 'failure':
+                errors.append('Docling gagal mengonversi dokumen ini. Periksa log server.')
+                continue
+            try:
+                collect_outputs(folder, stems[index], outputs, settings, sinks[index])
+                errors.append(None)
+            except ConversionError as exc:
+                errors.append(failure if failure and not any(folder.iterdir()) else str(exc))
+        return errors
+
+
+def convert_batch(paths, engine='auto', *, preset=None, outputs=None, sinks, progress=None):
+    """Convert a batch: TXT directly, PDF and DOCX in one Docling run per kind.
+
+    PDF and DOCX run separately because the preset only applies to PDF, the
+    same as single conversions. Returns one error message per path, ``None``
+    on success; ``progress`` receives the path index first.
+    """
+    paths = [Path(path) for path in paths]
+    outputs = validate_outputs(default_outputs() if outputs is None else outputs)
+    preset = preset or default_preset()
+    if preset not in PRESETS:
+        raise ConversionError('Preset konversi tidak dikenal.')
+    errors = [None] * len(paths)
+    groups = {'.pdf': [], '.docx': []}
+    for index, path in enumerate(paths):
+        suffix = path.suffix.lower()
+        try:
+            if suffix == '.txt':
+                # TXT only supports Markdown and Plain Text; keep the rest of the batch.
+                text = tuple(fmt for fmt in outputs if fmt in ('md', 'text')) or ('md',)
+                convert(path, engine, preset=preset, outputs=text, sink=sinks[index])
+                if progress:
+                    progress(index, 100)
+                continue
+            if suffix not in groups:
+                raise ConversionError('Pilih berkas PDF, DOCX, atau TXT.')
+            if engine == 'light':
+                raise ConversionError('PDF dan DOCX wajib menggunakan Docling CLI.')
+            if suffix == '.docx':
+                check_docx(path)
+            groups[suffix].append(index)
+        except ConversionError as exc:
+            errors[index] = str(exc)
+    if not any(groups.values()):
+        return errors
+    settings = ConverterSettings.load()
+    for suffix, indexes in groups.items():
+        if not indexes:
+            continue
+        report = progress and (lambda local, *args, indexes=indexes, **fields:
+                               progress(indexes[local], *args, **fields))
+        try:
+            results = convert_many_with_docling_cli(
+                [paths[index] for index in indexes],
+                preset_settings(settings, preset) if suffix == '.pdf' else settings,
+                outputs, [sinks[index] for index in indexes], report)
+        except ConversionError as exc:
+            results = [str(exc)] * len(indexes)
+        for index, error in zip(indexes, results):
+            errors[index] = error
+    return errors
 
 
 def load_project_env():
