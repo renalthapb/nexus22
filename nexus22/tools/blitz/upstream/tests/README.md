@@ -9,7 +9,7 @@ uv run python -m unittest discover -s tests/python -t .
 Run JavaScript tests:
 
 ```bash
-node --test tests/javascript/test_ai_generator.js tests/javascript/test_settings.js
+node --test tests/javascript/test_ai_generator.js tests/javascript/test_settings.js tests/javascript/test_buletin.js
 node tests/javascript/test_clipboard.js
 ```
 

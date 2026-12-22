@@ -29,6 +29,7 @@ test('buildPrompt includes editorial instructions and every selected issue', () 
   assert.match(prompt, /Insiden pertama/);
   assert.match(prompt, /Insiden kedua/);
   assert.match(prompt, /https:\/\/b\.example\/2/);
+  assert.ok(prompt.endsWith(ai.LENGTH_REMINDER));
 });
 
 test('generateWithGemini posts the complete prompt to the same-origin backend', async () => {

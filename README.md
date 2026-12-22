@@ -28,7 +28,7 @@ Nexus22 adalah aplikasi web modular berbasis Python untuk mendukung pekerjaan se
 
 | Modul | Fungsi utama | Endpoint |
 | --- | --- | --- |
-| Cyber Blitz Generator | Penyusunan buletin, agregasi RSS/Atom, pemilihan isu, validasi Markdown, integrasi Gemini, dan ekspor DOCX | `/alat/cyber-blitz/` |
+| Cyber Blitz Generator | Penyusunan buletin, agregasi RSS/Atom, pemilihan isu, validasi Markdown, integrasi Gemini, dan buletin HTML yang dapat diedit lalu diekspor ke PDF | `/alat/cyber-blitz/` |
 | Konverter Markdown | Konversi PDF, DOCX, dan TXT dengan preset dan multi-output | `/alat/markdown/` |
 
 Nexus22 menggunakan arsitektur modular. Modul baru dapat ditambahkan tanpa mengubah daftar menu utama secara manual.
@@ -224,7 +224,7 @@ Modul ini mengintegrasikan Cyber Blitz Web Generator v2.3.0 ke dalam Nexus22.
 
 - Membuat, mengimpor, dan menyunting naskah buletin dalam format Markdown.
 - Memvalidasi format dan mengurutkan isu berdasarkan skor prioritas.
-- Menyimpan naskah `.md` dan mengekspor dokumen `.docx` menggunakan master buletin.
+- Menyimpan naskah `.md` dan membuat buletin HTML yang dapat diedit di browser dan diekspor ke PDF.
 
 ### Pemilihan isu dan news feed
 
@@ -238,7 +238,7 @@ Fetcher memvalidasi URL dan alamat IP publik, menggunakan DNS pinning serta veri
 
 ### Pengaturan
 
-Mengelola pola nama berkas, parameter Gemini, template buletin, contoh edisi, dan instruksi AI. Tanpa Gemini, editor, pemilihan isu, validasi, dan ekspor DOCX tetap dapat digunakan.
+Mengelola pola nama berkas, parameter Gemini, template buletin, contoh edisi, dan instruksi AI. Tanpa Gemini, editor, pemilihan isu, validasi, dan pembuatan buletin tetap dapat digunakan.
 
 Kode dan aset bawaan modul tersedia di `nexus22/tools/blitz/upstream/`.
 

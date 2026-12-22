@@ -1,7 +1,6 @@
-import io,json,os,threading,unittest,urllib.request,urllib.error,tempfile
+import base64,hashlib,json,os,re,threading,unittest,urllib.request,urllib.error,tempfile
 from pathlib import Path
 from http.server import ThreadingHTTPServer
-from docx import Document
 from unittest.mock import patch
 from app import Handler, build_argument_parser, load_env_file
 from feeds import FeedStore
@@ -68,8 +67,15 @@ class WebTest(unittest.TestCase):
         with self.post('/api/validate',self.sample) as r: data=json.load(r)
         self.assertEqual([i['total'] for i in data['issues']],[13,11,8]);self.assertEqual(data['edition'],'CONTOH')
     def test_generate(self):
-        with self.post('/api/generate',self.sample) as r: self.assertIn('.docx',r.headers['Content-Disposition']);d=Document(io.BytesIO(r.read()))
-        self.assertEqual(len(d.tables[0].columns),3);self.assertEqual(len(d.tables[1].rows),4)
+        with self.post('/api/generate',self.sample) as r: data=json.load(r)
+        self.assertEqual(data['key'],'cb-buletin:CONTOH:2026-11-30');self.assertEqual(data['title'],'Cyber-Blitz_2026-11-30_CONTOH')
+        self.assertEqual(data['body'].count('class="kartu"'),3)
+    def test_bulletin_page_policy_allows_only_its_own_inline_code(self):
+        with urllib.request.urlopen(self.base+'/buletin') as r: html=r.read().decode();policy=r.headers['Content-Security-Policy']
+        self.assertNotIn('unsafe-inline',policy)
+        for tag in ('style','script'):
+            code=re.search(f'<{tag}>(.*?)</{tag}>',html,re.S).group(1)
+            self.assertIn(base64.b64encode(hashlib.sha256(code.encode()).digest()).decode(),policy)
     def test_invalid(self):
         for path in ['/api/validate','/api/generate']:
             with self.assertRaises(urllib.error.HTTPError) as e: self.post(path,'invalid')
@@ -160,7 +166,7 @@ class WebTest(unittest.TestCase):
         self.assertNotIn('secret-gemini-key', json.dumps(data))
 
     def test_settings_save_persists_and_reset_restores_defaults(self):
-        payload={'date_format':'yyyyMMdd','docx_filename_template':'CB_{yyyy}{mm}{dd}_{edition}.docx','markdown_filename_template':'CB_{date}_{edition}.md','gemini_temperature':0.35,'gemini_top_p':0.75}
+        payload={'date_format':'yyyyMMdd','html_filename_template':'CB_{yyyy}{mm}{dd}_{edition}.html','markdown_filename_template':'CB_{date}_{edition}.md','gemini_temperature':0.35,'gemini_top_p':0.75}
         with self.post_json('/api/settings/save',payload) as response:
             saved=json.load(response)
         self.assertEqual(saved['settings'],payload)
@@ -189,11 +195,10 @@ class WebTest(unittest.TestCase):
             self.post_json('/api/settings/save',{'date_format':'yyyy/MM/dd'})
         self.assertEqual(error.exception.code,400)
 
-    def test_docx_download_uses_configured_filename_and_date_format(self):
-        self.server.settings_store.save({'date_format':'yyyyMMdd','docx_filename_template':'CyberBlitz_{yyyy}{mm}{dd}_Edisi-{edition}.docx'})
+    def test_bulletin_title_uses_configured_filename_and_date_format(self):
+        self.server.settings_store.save({'date_format':'yyyyMMdd','html_filename_template':'CyberBlitz_{yyyy}{mm}{dd}_Edisi-{edition}.html'})
         with self.post('/api/generate',self.sample) as response:
-            self.assertEqual(response.headers['Content-Disposition'],'attachment; filename="CyberBlitz_20261130_Edisi-CONTOH.docx"')
-            self.assertTrue(response.read())
+            self.assertEqual(json.load(response)['title'],'CyberBlitz_20261130_Edisi-CONTOH')
 
     def test_generate_markdown_returns_configured_filename_and_generation_parameters(self):
         self.server.settings_store.save({'date_format':'dd-MM-yyyy','markdown_filename_template':'CB_{edition}_{date}.md','gemini_temperature':0.45,'gemini_top_p':0.8})

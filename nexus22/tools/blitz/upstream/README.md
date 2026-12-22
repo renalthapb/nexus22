@@ -1,6 +1,6 @@
 # Cyber Blitz Generator — Aplikasi Web Lokal
 
-**Versi 2.3.0** · Python 3.10+ · SQLite · Google Gemini API · Skema template 2
+**Versi 2.3.0** · Python 3.10+ · SQLite · Google Gemini API · Template buletin 2027
 
 [Riwayat perubahan](CHANGELOG.md) | [Release Notes v2.3.0](docs/releases/Cyber_Blitz_Release_Notes_v2.3.0.md) | [Panduan editorial](docs/guides/Panduan.md) | [Catatan handover](docs/development/Progress_Proyek_Cyber_Blitz.md)
 
@@ -8,11 +8,11 @@
 
 - Atur `GEMINI_READ_TIMEOUT=600` di `.env` (detik, 30–1800; restart diperlukan). Read timeout bukan durasi total request; tidak ada retry otomatis.
 - Pengaturan > Template Markdown dan instruksi AI: edit `template.md`, `prompt_ai.md`, atau `contoh.md` melalui modal. Simpan membuat override global di SQLite; Batal tidak mengubah database. Reset pengaturan nama file/Gemini tidak menghapus template kustom. File bawaan tetap utuh. Pertahankan skema Markdown 2; buka kembali menu untuk memuat perubahan dari perangkat lain.
-- Progres lingkaran kanan bawah: refresh RSS dihitung berdasarkan sumber selesai, sedangkan Gemini, impor, validasi dan DOCX berdasarkan tahapan (bukan estimasi waktu). Kegagalan ditampilkan tanpa mencapai 100%.
+- Progres lingkaran kanan bawah: refresh RSS dihitung berdasarkan sumber selesai, sedangkan Gemini, impor, validasi dan buletin berdasarkan tahapan (bukan estimasi waktu). Kegagalan ditampilkan tanpa mencapai 100%.
 - Pertahankan folder `data/` dan `.env` saat upgrade. Batasi akses LAN; pengguna yang dapat membuka aplikasi dapat mengubah konfigurasi global.
 
 
-Mulai v1.9.3, satu edisi wajib memiliki minimal satu isu dan tidak memiliki batas maksimal jumlah isu. Halaman depan tetap menampilkan hingga tiga Sorotan Utama dengan skor tertinggi, sedangkan seluruh isu masuk ke Daftar Isu dan Pembahasan. Instruksi AI meminta satu dokumen Markdown lengkap siap disimpan sebagai `.md`. Cyber Blitz mengubah Markdown terstruktur menjadi buletin Word siap ditinjau. Versi 1.9 mengadopsi package Python `rss-parser` untuk parsing RSS 2.0, RSS 0.9x, Atom 1.0, dan RSS 1.0 RDF; `requests` menangani HTTP, DNS tervalidasi, TLS, redirect, gzip, dan timeout. Server tetap secara default bind ke `0.0.0.0:9000`, dengan konfigurasi hostname yang diizinkan untuk deployment melalui domain/reverse proxy. Master Word menggunakan template baru pengguna dengan section terpisah dan pemetaan berdasarkan penanda. Fitur pemilihan isu RSS/Atom, konfigurasi feed, cache, dan riwayat persisten tetap tersedia. `rss-parser` hanya mengurai bytes XML yang sudah diambil; package ini tidak melakukan fetch dan tidak mengatasi DNS, TLS, HTTP 403/429, atau Cloudflare Challenge. Tidak memerlukan Node.js atau server database terpisah. Fitur Generate .md menggunakan Google Gemini API dari backend Python; `GEMINI_API_KEY` dan `GEMINI_MODEL` disimpan di `.env`, dan API key tidak dikirim ke browser. Halaman Pengaturan menyimpan template nama file DOCX/Markdown, format tanggal, serta parameter Gemini `temperature` dan `topP` secara global di SQLite. Model dan API key tetap dikelola melalui `.env`. Penggunaan AI memerlukan koneksi internet serta kuota/billing yang aktif pada project Google AI Studio. Internet juga diperlukan untuk memasang dependensi dan memperbarui feed publik; konversi Word dan cache berita dapat digunakan secara offline.
+Mulai v1.9.3, satu edisi wajib memiliki minimal satu isu dan tidak memiliki batas maksimal jumlah isu. Halaman depan tetap menampilkan hingga tiga Sorotan Utama dengan skor tertinggi, sedangkan seluruh isu masuk ke Daftar Isu dan Pembahasan. Instruksi AI meminta satu dokumen Markdown lengkap siap disimpan sebagai `.md`. Cyber Blitz mengubah Markdown terstruktur menjadi buletin HTML yang dapat diedit di browser dan diekspor ke PDF. Versi 1.9 mengadopsi package Python `rss-parser` untuk parsing RSS 2.0, RSS 0.9x, Atom 1.0, dan RSS 1.0 RDF; `requests` menangani HTTP, DNS tervalidasi, TLS, redirect, gzip, dan timeout. Server tetap secara default bind ke `0.0.0.0:9000`, dengan konfigurasi hostname yang diizinkan untuk deployment melalui domain/reverse proxy. Fitur pemilihan isu RSS/Atom, konfigurasi feed, cache, dan riwayat persisten tetap tersedia. `rss-parser` hanya mengurai bytes XML yang sudah diambil; package ini tidak melakukan fetch dan tidak mengatasi DNS, TLS, HTTP 403/429, atau Cloudflare Challenge. Tidak memerlukan Node.js atau server database terpisah. Fitur Generate .md menggunakan Google Gemini API dari backend Python; `GEMINI_API_KEY` dan `GEMINI_MODEL` disimpan di `.env`, dan API key tidak dikirim ke browser. Halaman Pengaturan menyimpan template nama file HTML/Markdown, format tanggal, serta parameter Gemini `temperature` dan `topP` secara global di SQLite. Model dan API key tetap dikelola melalui `.env`. Penggunaan AI memerlukan koneksi internet serta kuota/billing yang aktif pada project Google AI Studio. Internet juga diperlukan untuk memasang dependensi dan memperbarui feed publik; pembuatan buletin dan cache berita dapat digunakan secara offline.
 
 ## Menjalankan dengan uv (Windows, Linux, macOS)
 
@@ -96,8 +96,8 @@ Untuk port lain, ubah `--port`. Untuk domain DNS yang diteruskan reverse proxy, 
 1. Pilih **Contoh edisi** untuk mencoba, atau **Template kosong** untuk mengisi sendiri. Alternatifnya impor `.md` atau tempel teks yang dihasilkan AI.
 2. Di menu **Pemilihan Isu**, pilih satu atau beberapa berita. Klik **Generate .md menggunakan Gemini** untuk meminta Gemini menyusun dokumen dan mengunduh berkas `.md` otomatis, atau klik **Salin instruksi AI + isu pilihan** untuk menyalin prompt dan melanjutkan secara manual. Tombol **Salin instruksi AI** di menu Generator tetap tersedia.
 3. Klik **Periksa format**. Perbaiki pesan kesalahan jika ada. Isu diurutkan otomatis berdasarkan total skor; apabila skor sama, urutan masukan dipertahankan.
-4. Tinjau tab Ringkasan, Pembahasan, dan Panduan. Pratinjau adalah representasi konten, bukan hasil render Word yang identik.
-5. Klik **Unduh DOCX** setelah format valid. Buka Word dan periksa isi, sumber, klasifikasi TLP, serta tata letak sebelum publikasi. Tombol **Simpan .md** menyimpan berkas sumber.
+4. Tinjau tab Ringkasan, Pembahasan, dan Panduan. Pratinjau adalah representasi konten, bukan tata letak buletin yang identik.
+5. Klik **Buat & edit buletin** setelah format valid. Edit teks langsung pada halaman, lalu **Ekspor PDF** atau **Unduh HTML**. Editan tersimpan di browser tersebut. Periksa isi, sumber, klasifikasi TLP, serta tata letak sebelum publikasi. Tombol **Simpan .md** menyimpan berkas sumber.
 
 Draf tidak disimpan otomatis di disk server. Opsi Simpan draf di browser menyimpan teks pada localStorage perangkat; matikan opsi untuk menghapusnya. Jangan aktifkan opsi pada perangkat bersama atau bila kebijakan organisasi melarangnya. Server mendengarkan `0.0.0.0:9000`, yaitu seluruh interface jaringan. Aplikasi bukan layanan multiuser dan belum memiliki autentikasi, manajemen peran, atau audit log. Gunakan hanya pada jaringan tepercaya dan batasi akses melalui firewall. Jangan mengekspos langsung ke internet; untuk hosting publik, wajib tempatkan di belakang reverse proxy dengan TLS dan autentikasi yang sesuai, serta batasi hostname melalui `--allowed-hosts`. Fitur Gemini mengirim prompt editorial, template Markdown, serta metadata berita terpilih (judul, sumber, URL, dan tanggal publikasi) dari server ke Google Gemini API. API key hanya berada di backend `.env`. Siapa pun yang dapat mengakses server pada jaringan tepercaya dapat memicu penggunaan kuota Gemini; batasi akses TCP 9000 melalui firewall dan jangan mengekspos aplikasi tanpa autentikasi. Feed diambil hanya setelah pengguna menekan Perbarui feed. Validasi struktur bukan pemeriksaan kebenaran informasi.
 
@@ -107,7 +107,7 @@ Menu **Pengaturan** menyimpan konfigurasi global di tabel `settings` pada databa
 
 Pengaturan yang dapat diubah:
 
-- Template nama berkas DOCX dan Markdown.
+- Template nama berkas HTML/PDF dan Markdown.
 - Format tanggal yang digunakan oleh kedua nama berkas. Token: `yyyy` (tahun), `MM` atau `mm` (bulan), `dd` (hari). Contoh: `yyyy-MM-dd`, `dd-MM-yyyy`, `MM-dd-yyyy`, `yyyyMMdd`, `ddMMyyyy`.
 - Placeholder nama file: `{date}`, `{yyyy}`, `{mm}`, `{dd}`, `{edition}`.
 - Gemini `temperature` dan `topP`, masing-masing pada rentang 0–1.
@@ -119,7 +119,7 @@ Model Gemini dan status API key hanya ditampilkan (read-only). Untuk mengganti m
 Default:
 
 ```text
-DOCX:     Cyber-Blitz_{date}_{edition}.docx
+HTML/PDF: Cyber-Blitz_{date}_{edition}.html
 Markdown: Cyber-Blitz_Edisi-{edition}_{date}.md
 Tanggal:  yyyy-MM-dd
 Temperature: 0.2
@@ -186,6 +186,8 @@ Cara kerjanya sengaja dibatasi:
 - Byparr **tidak dipakai untuk mengambil isi feed**. Hanya `returnOnlyCookies` yang diminta, sehingga respons HTML hasil render browser tidak pernah masuk ke parser.
 - Cookie hasil Byparr kemudian dipakai untuk **mengunduh ulang feed dari host yang sama** melalui jalur browser TLS yang tetap melakukan validasi URL/DNS, IP pinning (`CURLOPT_RESOLVE`), verifikasi TLS, batas 2 MB, dan deadline yang sama.
 - Hanya host di allowlist internal (`hackread.com`, `www.hackread.com`) yang boleh diarahkan ke Byparr. Host lain tidak pernah menghubungi Byparr walau dikonfigurasi.
+- User-Agent dari Byparr ikut dipakai saat mengunduh ulang karena `cf_clearance` terikat pada browser yang memperolehnya; cookie dan User-Agent tetap dikirim saat redirect antarhost di allowlist.
+- Byparr diberi waktu hingga 75 detik, terpisah dari batas 30 detik untuk unduhan feed. Jika gagal, status feed menyebut penyebabnya.
 - Cookie difilter berdasarkan domain agar tidak bocor ke origin lain, dan hanya nama/nilai wajar yang diterima.
 - Endpoint harus berupa URL HTTP/HTTPS tanpa kredensial, query, atau path selain `/v1`.
 - Maksimal satu percobaan Byparr per `fetch_feed()`, dengan timeout dan batas respons 256 KB.
@@ -270,13 +272,14 @@ RSS/Atom publik melalui HTTP(S) port standar; alamat nonpublik dan multicast dit
 ## API lokal (termasuk Settings v2.2.0)
 
 - `POST /api/validate` — body JSON `{"markdown":"# Cyber Blitz\n..."}`. Respons 200 berisi edisi, tanggal, isu terurut, skor, dan prioritas. Respons 400 berisi `error` jika format salah.
-- `POST /api/generate` — body JSON yang sama, respons berupa DOCX dengan `Content-Disposition`. Batas permintaan 512 KB (kecuali endpoint impor XML).
+- `POST /api/generate` — body JSON yang sama, respons JSON berisi `key`, `title`, dan `body` (isi HTML buletin). Batas permintaan 512 KB (kecuali endpoint impor XML).
 - `GET /api/feeds` — konfigurasi sumber dan artikel cache/riwayat.
 - `POST /api/feeds/save` — `{ "id": null, "source": "Nama", "url": "https://example.org/feed", "is_active": true, "fallback_url": null }`; `id` numerik untuk mengedit.
 - `POST /api/feeds/delete` — `{ "id": 1 }`; riwayat artikel tidak dihapus.
 - `POST /api/feeds/refresh` — `{}`; hasil per sumber dan jumlah artikel baru.
 - `POST /api/feeds/import` — `{ "id": 1, "xml_base64": "...", "base_url": "https://example.org/feed" }`; RSS/Atom mentah dikodekan Base64, maksimal 2 MB hasil decode; body JSON maksimal 3 MB. URL dasar opsional, default URL utama. Feed harus aktif. Tidak mengambil URL melalui jaringan.
 - `POST /api/feeds/record` — `{ "ids": [1], "request_id": "UUID" }`; minimal satu ID artikel unik dan valid, tanpa batas jumlah isu di level aplikasi; idempotensi berdasarkan UUID. Batas ukuran body HTTP tetap berlaku.
+- `GET /buletin` — halaman editor buletin; isi dibaca dari penyimpanan browser.
 - `GET /api/template`, `/api/example`, `/api/prompt`, `/api/guide` — teks referensi.
 - `GET /api/ai-config` — model dan status ketersediaan API key (tanpa secret).
 - `GET /api/settings` — pengaturan global dan metadata runtime Gemini tanpa API key.
@@ -284,7 +287,7 @@ RSS/Atom publik melalui HTTP(S) port standar; alamat nonpublik dan multicast dit
 - `POST /api/settings/reset` — mengembalikan pengaturan ke nilai default.
 - `POST /api/generate-markdown` — body JSON `{"prompt":"...", "metadata":{"edisi":"245", "tanggal":"2026-12-01"}}`; memanggil Gemini API dari backend dan mengembalikan `{ 'markdown': '...', 'model': '...', 'filename': '...' }`.
 
-Contoh integrasi Python tanpa HTTP: `from engine.generate import generate_docx`. Gunakan `generate_docx(markdown, output_path)`.
+Contoh integrasi Python tanpa HTTP: `from engine.render_html import generate_html`. `generate_html(markdown, judul)` mengembalikan dokumen HTML mandiri.
 
 ## Struktur
 
@@ -293,7 +296,7 @@ cyber-blitz-web/
   app.py                 Server HTTP lokal dan API
   feeds.py               RSS/Atom, cache, konfigurasi dan riwayat SQLite
   static/                HTML, CSS, JavaScript termasuk halaman Settings
-  engine/                Generator DOCX, Gemini, SettingsStore dan master Word
+  engine/                Generator dan template buletin HTML, Gemini, SettingsStore
   tests/
     README.md             Cara menjalankan unit test dan E2E
     python/              Seluruh unit test Python dan fixture
@@ -335,9 +338,9 @@ Pasang Playwright dan Chromium: `uv pip install playwright`, lalu `uv run playwr
 ### Regresi v2.2.0 — Pengaturan global dan perapian proyek
 
 - SettingsStore menggunakan tabel SQLite `settings` yang sudah ada; tidak ada migrasi skema.
-- Pengaturan DOCX/Markdown filename template, format tanggal (`yyyy`, `MM`/`mm`, `dd`), Gemini temperature, dan topP dapat disimpan secara global.
+- Pengaturan HTML/Markdown filename template, format tanggal (`yyyy`, `MM`/`mm`, `dd`), Gemini temperature, dan topP dapat disimpan secara global.
 - Endpoint Settings tidak mengekspos API key; model dan status key hanya metadata read-only dari `.env`.
-- DOCX dan Markdown menggunakan filename template serta format tanggal yang sama dengan preview Settings.
+- HTML/PDF dan Markdown menggunakan filename template serta format tanggal yang sama dengan preview Settings.
 - Seluruh tes Python dipindahkan ke `tests/python/`, JavaScript ke `tests/javascript/`, E2E ke `tests/e2e/`, release notes ke `docs/releases/`, panduan ke `docs/guides/`, dan progress ke `docs/development/`.
 
 ### Regresi v1.5
@@ -348,33 +351,9 @@ Pasang Playwright dan Chromium: `uv pip install playwright`, lalu `uv run playwr
 
 `uv run python -m unittest test_gemini test_web test_feeds test_feed_recovery test_feed_http test_feed_compat test_rss_fixtures test_rss_parser_contract test_prompt_contract` (hasil v1.6: 50 tes web/feed) dan dari folder `engine`: `uv run python -m unittest test_generate` (7 tes). Total 57 lulus. Diagnostik langsung delapan feed: 0/8 berhasil akibat kegagalan DNS kode -3 di lingkungan pengujian, bukan bukti penolakan penerbit. Browser E2E tidak dijalankan ulang.
 
-## Kustomisasi master Word (v1.7)
+## Kustomisasi template buletin
 
-Baca [panduan skema template 2](engine/PANDUAN_TEMPLATE.md). Master lama tersedia di `engine/template_legacy.docx`. Validasi master baru dengan `uv run python engine/template_schema.py engine/template.docx`. 66 unit test lulus pada v1.7; contoh tiga isu lima halaman dirender dengan LibreOffice. Microsoft Word desktop dan browser E2E belum diuji ulang.
-
-
-### Regresi v1.9
-
-- Web/feed: `python -m unittest test_web test_feeds test_feed_recovery test_feed_http test_feed_compat test_rss_parser_contract` — 58 tes ditemukan; 54 lulus dan 4 tes parser nyata dilewati karena package `rss-parser` tidak dapat diunduh pada lingkungan offline pengembangan. Keempat tes tersebut akan berjalan setelah dependensi dipasang dari PyPI.
-- Engine DOCX: `python -m unittest discover -s engine -p 'test_*.py'` — 16 tes lulus.
-- JavaScript: `node --check static/app.js` dan `node --check static/feeds.js` — lulus.
-- Total: 70 lulus, 4 dilewati. Uji fetcher memakai HTTP server lokal dan fixture; akses langsung ke delapan feed eksternal dan hosting dari perangkat lain belum diverifikasi.
-
-
-### Regresi v1.9.2 — UUID fallback clipboard
-
-- Web/feed: `python -m unittest test_web test_feeds test_feed_recovery test_feed_http test_feed_compat test_rss_fixtures test_rss_parser_contract` — 60 tes ditemukan; 56 lulus dan 4 tes parser nyata dilewati karena package tidak tersedia pada lingkungan offline. Engine DOCX: 16 tes lulus. Total Python: 72 lulus, 4 dilewati.
-- JavaScript: `node --check static/clipboard.js`, `node --check static/app.js`, `node --check static/feeds.js`, dan `node test_clipboard.js` — lulus; helper clipboard memiliki 8 tes Node. Smoke test lintas-runtime memastikan UUID hasil JavaScript diterima backend SQLite.
-- Browser E2E fallback ditambahkan pada `browser_e2e.py`, tetapi percobaan menjalankannya dengan Chromium sistem diblokir kebijakan lingkungan (`ERR_BLOCKED_BY_ADMINISTRATOR` saat navigasi localhost). Karena itu, alur browser aktual belum terverifikasi di lingkungan ini; jalankan di komputer lokal pengguna.
-
-
-### Regresi v1.9.3 — Isu tanpa batas maksimal dan keluaran Markdown
-
-- Web/feed/prompt: `uv run python -m unittest test_gemini test_web test_feeds test_feed_recovery test_feed_http test_feed_compat test_rss_fixtures test_rss_parser_contract test_prompt_contract` — 65 tes ditemukan; 61 lulus dan 4 tes integrasi parser nyata dilewati karena package tidak tersedia pada lingkungan offline.
-- Engine DOCX: `cd engine` lalu `uv run python -m unittest test_generate test_template_schema` — 18 tes lulus. Total Python: 79 lulus, 4 dilewati.
-- JavaScript: `node --check static/app.js`, `node --check static/feeds.js`, `node --check static/clipboard.js`, dan `node test_clipboard.js` — sintaks lulus dan 8 tes clipboard lulus.
-- Contoh delapan isu berhasil diekspor ke DOCX 10 halaman dan diperiksa secara visual melalui LibreOffice: tiga sorotan utama, delapan baris daftar isu, delapan pembahasan, serta Panduan Membaca tetap tampil. Browser E2E belum dapat dijalankan karena executable Chromium Playwright tidak tersedia pada lingkungan pengujian.
-
+Baca [panduan template buletin](engine/PANDUAN_TEMPLATE.md).
 
 ## v2.1.0 — Integrasi Google Gemini API
 

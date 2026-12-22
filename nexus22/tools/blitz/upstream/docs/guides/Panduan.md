@@ -1,30 +1,34 @@
 # Panduan Generate Cyber Blitz
 
-**Markdown ke DOCX | Web Generator v2.2.0, Skema template 2**
+**Markdown ke buletin HTML dan PDF | Template buletin 2027**
 
 Panduan untuk pengguna, analis, dan pengembang aplikasi.
 
 ## 1. Persiapan dan cara menjalankan
 
-Generator mengubah konten Markdown terstruktur menjadi dokumen Word dengan desain Cyber Blitz. Nomor isu, sorotan utama, daftar isu, skor prioritas, tabel kerentanan, navigasi, header, footer, dan panduan membaca dibentuk otomatis. Konversi dilakukan secara lokal tanpa API AI, internet, Microsoft Word, atau LibreOffice.
+Generator mengubah konten Markdown terstruktur menjadi buletin HTML dengan desain Format CB 2027. Nomor isu, sorotan utama, daftar isu, skor prioritas, tabel kerentanan, navigasi, header, footer, dan panduan membaca dibentuk otomatis. Konversi dilakukan secara lokal tanpa API AI atau internet.
+
+### Mengedit dan mengekspor PDF (aplikasi web)
+1. Periksa format Markdown, lalu klik **Buat & edit buletin**. Buletin terbuka di tab baru.
+2. Klik teks mana pun untuk mengedit. Ukuran teks dan kotak menyesuaikan agar setiap isu muat satu halaman. Jika teks terlalu panjang, muncul peringatan di bagian atas dan isinya berlanjut ke halaman berikutnya sampai diringkas. Gunakan **A−/A+** untuk mengubah ukuran teks kotak yang dipilih. Klik skor pada Penilaian Prioritas untuk mengubahnya (1, 2, 3); total, label prioritas, urutan isu, dan Sorotan Utama ikut menyesuaikan. Arahan diubah lewat Markdown.
+3. Editan tersimpan otomatis di browser tersebut, terpisah dari Markdown asal. Gunakan **Unduh HTML** untuk menyimpan atau membagikan berkasnya; berkas itu tetap dapat diedit.
+4. Klik **Ekspor PDF**, lalu pilih *Simpan sebagai PDF* dengan ukuran A4 dan skala 100%. Chrome atau Edge disarankan.
 
 ### Persiapan
-- Ekstrak `Cyber_Blitz_Markdown_to_DOCX.zip` dan buka terminal pada folder `cyber_blitz_template`.
+- Untuk penggunaan lewat baris perintah, buka terminal pada folder `engine`.
 - Pastikan Python 3.10 atau lebih baru tersedia. Pada Windows, jika `python` tidak dikenali, gunakan `py` apabila Python Launcher terpasang; pada Linux, gunakan `python3` bila diperlukan.
-- Pasang dependensi `python-docx==1.2.0`. Instalasi awal mungkin memerlukan internet.
 
 ```bash
 python --version
-python -m pip install -r requirements.txt
 ```
 
 ### Uji konversi pertama
 ```bash
 python generate.py contoh.md --validate
-python generate.py contoh.md -o contoh-hasil.docx
+python generate.py contoh.md -o contoh-hasil.html
 ```
 
-Jika berhasil, terminal menampilkan `Valid: 3 isu` dan `Berhasil: contoh-hasil.docx (3 isu)`. Contoh berisi isu ilustratif, bukan berita aktual.
+Jika berhasil, terminal menampilkan `Valid: 3 isu` dan `Berhasil: contoh-hasil.html (3 isu)`. Contoh berisi isu ilustratif, bukan berita aktual.
 
 ### Generate edisi baru
 1. Salin `template.md` menjadi `edisi.md`, lalu isi konten sesuai format pada bagian 2.
@@ -32,12 +36,12 @@ Jika berhasil, terminal menampilkan `Valid: 3 isu` dan `Berhasil: contoh-hasil.d
 
 ```bash
 python generate.py edisi.md --validate
-python generate.py edisi.md -o Cyber-Blitz.docx
+python generate.py edisi.md -o Cyber-Blitz.html
 ```
 
-3. Buka hasil Word dan lakukan pemeriksaan pada bagian 4 sebelum publikasi.
+3. Buka hasil di browser dan lakukan pemeriksaan pada bagian 4 sebelum publikasi.
 
-**Perhatian:** Jika `-o` tidak digunakan, nama keluaran mengikuti nama berkas input dengan ekstensi `.docx`. Berkas keluaran yang telah ada akan ditimpa. Simpan `template.docx` asli dan gunakan nama keluaran yang berbeda.
+**Perhatian:** Jika `-o` tidak digunakan, nama keluaran mengikuti nama berkas input dengan ekstensi `.html`. Berkas keluaran yang telah ada akan ditimpa.
 
 ## 2. Format Markdown yang wajib diikuti
 
@@ -52,7 +56,7 @@ Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; ha
 - Judul singkat: {{maksimal 85 karakter}}
 - Arahan: {{TANGANI SEGERA / TINDAK LANJUT / PANTAU}}
 - Cakupan: {{INDONESIA / ASIA / GLOBAL}}
-- Sorotan: {{ringkasan singkat dan tindakan utama, maksimal 150 karakter}}
+- Sorotan: {{ringkasan singkat dan tindakan utama, 180-240 karakter}}
 - Dampak: {{1-3}}
 - Eksploitasi: {{1-3}}
 - Kaitan Indonesia: {{1-3}}
@@ -98,7 +102,7 @@ Salin struktur berikut dari `template.md`. Isi seluruh placeholder `{{...}}`; ha
 |---|---|
 | Edisi dan tanggal | Edisi maksimal 20 karakter; tanggal YYYY-MM-DD. |
 | Jumlah isu | Minimal 1 isu; tidak ada batas maksimal jumlah isu. Judul lengkap maksimal 180 karakter. |
-| Judul singkat dan sorotan | Maksimal 85 dan 150 karakter. |
+| Judul singkat dan sorotan | Maksimal 85 dan 250 karakter. |
 | Cakupan | INDONESIA, ASIA, atau GLOBAL. |
 | Bagian naratif | Paragraf biasa; saran 1–2 paragraf per bagian. |
 | Daftar dan rujukan | Awalan `- `; sumber `[Judul](https://alamat)`. |
@@ -128,18 +132,19 @@ Isi masing-masing aspek dengan angka 1, 2, atau 3 sesuai bukti.
 ## 4. Penggunaan AI, aplikasi, dan pemeriksaan hasil
 
 ### Menggunakan AI untuk menyusun konten
-Berikan `prompt_ai.md`, `template.md`, nomor dan tanggal edisi, serta bahan berita atau analisis yang telah disetujui kepada AI. Instruksi meminta satu dokumen Markdown lengkap yang siap disimpan sebagai berkas `.md`; tanpa pagar kode dan tanpa penjelasan tambahan. Simpan sebagai `edisi.md`, validasi, lalu generate DOCX seperti bagian 1. Pastikan AI tidak mengarang data, angka, CVE, atribusi, atau tautan sumber.
+Berikan `prompt_ai.md`, `template.md`, nomor dan tanggal edisi, serta bahan berita atau analisis yang telah disetujui kepada AI. Instruksi meminta satu dokumen Markdown lengkap yang siap disimpan sebagai berkas `.md`; tanpa pagar kode dan tanpa penjelasan tambahan. Simpan sebagai `edisi.md`, validasi, lalu buat buletin seperti bagian 1. Pastikan AI tidak mengarang data, angka, CVE, atribusi, atau tautan sumber.
 
 ### Integrasi aplikasi Python
-Gunakan fungsi generator secara langsung dari folder paket. `parse_markdown()` memvalidasi dan mengembalikan metadata serta daftar isu yang sudah diurutkan. `generate_docx()` menghasilkan dokumen dan mengembalikan jumlah isu. Tangani `ValueError` untuk input tidak valid.
+Gunakan fungsi generator secara langsung dari folder paket. `parse_markdown()` memvalidasi dan mengembalikan metadata serta daftar isu yang sudah diurutkan. `generate_html()` mengembalikan dokumen HTML mandiri. Tangani `ValueError` untuk input tidak valid.
 
 ```python
 from pathlib import Path
-from generate import parse_markdown, generate_docx
+from generate import parse_markdown
+from render_html import generate_html
 
 markdown = Path("edisi.md").read_text(encoding="utf-8")
 metadata, issues = parse_markdown(markdown)
-jumlah_isu = generate_docx(markdown, "Cyber-Blitz.docx")
+Path("Cyber-Blitz.html").write_text(generate_html(markdown, "Cyber-Blitz"), encoding="utf-8")
 ```
 
 Pada aplikasi web, gunakan nama file yang dibuat server dan direktori sementara terpisah untuk tiap permintaan; batasi ukuran input dan terapkan autentikasi sesuai kebutuhan. Generator tidak mengakses URL sumber dan tidak menjalankan kode dari Markdown.
@@ -147,16 +152,16 @@ Pada aplikasi web, gunakan nama file yang dibuat server dan direktori sementara 
 ### Kendala umum
 | Kendala | Tindakan |
 |---|---|
-| Python atau modul docx tidak ditemukan | Periksa Python dan jalankan instalasi dependensi. |
+| Python tidak ditemukan | Periksa instalasi Python. |
 | Masih ada placeholder / kolom kurang | Isi semua placeholder; gunakan nama kolom baku. |
 | Arahan, cakupan, atau skor tidak valid | Cocokkan dengan pilihan dan nilai pada bagian 3. |
 | Sumber tidak valid | Gunakan format tautan Markdown dengan HTTP/HTTPS. |
-| Template tidak sesuai atau tidak ditemukan | Jalankan `uv run python engine/template_schema.py engine/template.docx` dan perbaiki penanda yang dilaporkan. |
-| File gagal ditulis | Tutup Word bila file sedang terbuka; periksa lokasi dan izin. |
+| Warna atau gambar hilang pada PDF | Aktifkan *Grafis latar belakang* pada dialog cetak. |
+| File gagal ditulis | Periksa lokasi dan izin. |
 
 ### Pemeriksaan sebelum publikasi
 - Pastikan fakta, tanggal, sumber, status konfirmasi, analisis, dan skor telah ditinjau analis.
-- Periksa susunan halaman, tabel, tautan, dan keterbacaan hasil Word. Tiap isu dimulai pada halaman baru; panjang konten dapat menambah halaman.
+- Periksa susunan halaman, tabel, tautan, dan keterbacaan hasil PDF. Tiap isu dimulai pada halaman baru; panjang konten dapat menambah halaman.
 - Pastikan tidak ada catatan internal, data sensitif, atau klasifikasi yang lebih ketat daripada TLP:CLEAR. Header, footer, kontak, serta TLP:CLEAR mengikuti master.
 - Dapatkan persetujuan publikasi. Validasi generator hanya memeriksa struktur dan format, bukan kebenaran fakta atau keterjangkauan URL.
 
@@ -179,9 +184,9 @@ Perbarui feed mengambil semua sumber aktif dengan User-Agent Chrome yang dikonfi
 
 Refresh mengambil feed satu per satu. Bila masih gagal, jalankan `uv run python diagnose_feeds.py` dari root proyek; gunakan `--source "Nama sumber"` untuk menguji satu sumber dan `--data-dir` jika aplikasi memakai lokasi data khusus. Diagnostik tidak mengubah riwayat.
 
-## Kustomisasi master Word
+## Kustomisasi template buletin
 
-Lihat [Panduan template](../../engine/PANDUAN_TEMPLATE.md). Section break halaman depan didukung. Pertahankan nama penanda, urutan blok dan bentuk tabel dinamis.
+Lihat [Panduan template](../../engine/PANDUAN_TEMPLATE.md).
 
 
 ## Jika clipboard tidak tersedia (v1.9.2)
@@ -238,6 +243,6 @@ Prompt berisi instruksi editorial, template Markdown, edisi/tanggal, serta metad
 
 ## Pengaturan nama berkas (Web Generator v2.2)
 
-Menu **Pengaturan** dapat digunakan untuk mengubah pola nama berkas DOCX dan Markdown serta format tanggal. Pengaturan berlaku global untuk seluruh perangkat yang mengakses server dan disimpan di SQLite. Format tanggal mendukung token `yyyy`, `MM`/`mm`, dan `dd`, misalnya `yyyyMMdd` atau `dd-MM-yyyy`. Template nama berkas mendukung placeholder `{date}`, `{yyyy}`, `{mm}`, `{dd}`, dan `{edition}`. Halaman Settings menampilkan preview dan menolak path separator atau karakter nama file yang tidak aman.
+Menu **Pengaturan** dapat digunakan untuk mengubah pola nama berkas HTML/PDF dan Markdown serta format tanggal. Pengaturan berlaku global untuk seluruh perangkat yang mengakses server dan disimpan di SQLite. Format tanggal mendukung token `yyyy`, `MM`/`mm`, dan `dd`, misalnya `yyyyMMdd` atau `dd-MM-yyyy`. Template nama berkas mendukung placeholder `{date}`, `{yyyy}`, `{mm}`, `{dd}`, dan `{edition}`. Halaman Settings menampilkan preview dan menolak path separator atau karakter nama file yang tidak aman.
 
 Parameter Gemini `temperature` dan `topP` juga dapat diatur melalui Settings (rentang 0–1). Model dan API key bersifat read-only di halaman tersebut; ubah `GEMINI_MODEL` atau `GEMINI_API_KEY` pada `.env`, kemudian restart aplikasi. API key tidak disimpan di SQLite atau dikirim ke browser.

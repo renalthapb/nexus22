@@ -1,18 +1,20 @@
 """Local Cyber Blitz web application; no external web framework needed."""
-import argparse, io, ipaddress, json, os, re, sys, threading
+import argparse, base64, hashlib, ipaddress, json, os, re, sys, threading
 from datetime import date
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 if __package__:
     from .feeds import FeedStore
-    from .engine.generate import parse_markdown, generate_docx, priority
+    from .engine.generate import parse_markdown, priority
     from .engine.gemini import GeminiServiceError, generate_markdown as generate_with_gemini, get_gemini_config
+    from .engine.render_html import assets, render_body, render_page
     from .engine.settings import SettingsError, SettingsStore
 else:
     from feeds import FeedStore
-    from engine.generate import parse_markdown, generate_docx, priority
+    from engine.generate import parse_markdown, priority
     from engine.gemini import GeminiServiceError, generate_markdown as generate_with_gemini, get_gemini_config
+    from engine.render_html import assets, render_body, render_page
     from engine.settings import SettingsError, SettingsStore
 
 ROOT = Path(__file__).resolve().parent
@@ -46,7 +48,6 @@ def load_env_file(path, environ=None):
 if not __package__:
     load_env_file(ROOT / '.env')
 LIMIT = 512 * 1024
-DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 REFRESH_PROGRESS = {}
 REFRESH_PROGRESS_LOCK = threading.Lock()
 PROGRESS_ID = re.compile(r'^[0-9a-fA-F-]{36}$')
@@ -133,6 +134,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, self.settings_payload())
             except (GeminiServiceError, SettingsError) as error:
                 return self.json(getattr(error, 'status_code', 500), {'error': str(error)})
+        if path == '/buletin':
+            # Halaman editor memakai gaya dan skrip tertanam agar dapat diunduh sebagai satu berkas.
+            style, script = ("'sha256-" + base64.b64encode(hashlib.sha256(text.encode('utf-8')).digest()).decode() + "'" for text in assets())
+            policy = f"default-src 'none'; script-src {script}; style-src {style}; img-src data:; font-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+            return self.respond(200, render_page().encode('utf-8'), 'text/html; charset=utf-8', {'Content-Security-Policy': policy})
         if path in ('/api/template', '/api/example', '/api/prompt'):
             try: return self.respond(200, self.settings_store().document(path.rsplit('/',1)[-1]).encode('utf-8'), 'text/plain; charset=utf-8')
             except SettingsError as error: return self.json(400, {'error': str(error)})
@@ -199,17 +205,16 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data.get('markdown'),str): raise ValueError('Kolom markdown harus berupa teks.')
             text=data['markdown']; meta,issues=parse_markdown(text)
             if path=='/api/validate':
-                for item in issues: item['priority']=priority(item['total'])[0]
+                for item in issues: item['priority']=priority(item['total'])
                 return self.json(200,{'edition':meta['Edisi'],'date':meta['Tanggal'].isoformat(),'issues':issues})
-            stream=io.BytesIO(); generate_docx(text,stream)
-            name=self.settings_store().filename('docx',meta['Edisi'],meta['Tanggal'])
-            return self.respond(200,stream.getvalue(),DOCX,{'Content-Disposition':f'attachment; filename="{name}"'})
+            name=self.settings_store().filename('html',meta['Edisi'],meta['Tanggal'])
+            return self.json(200,{'key':f"cb-buletin:{meta['Edisi']}:{meta['Tanggal'].isoformat()}",'title':name.removesuffix('.html'),'body':render_body(meta,issues)})
         except GeminiServiceError as e: return self.json(e.status_code, {'error': str(e)})
         except SettingsError as e: return self.json(400, {'error': str(e)})
         except (ValueError, UnicodeError) as e: return self.json(400,{'error':str(e)})
         except Exception as e:
             print(f'Generator error: {type(e).__name__}',file=sys.stderr)
-            return self.json(500,{'error':'Operasi feed gagal. Periksa penyimpanan lokal.' if path.startswith('/api/feeds/') else 'Konversi gagal. Periksa master Word dan instalasi dependensi.'})
+            return self.json(500,{'error':'Operasi feed gagal. Periksa penyimpanan lokal.' if path.startswith('/api/feeds/') else 'Pembuatan buletin gagal. Periksa berkas pada folder engine.'})
     def log_message(self, fmt, *args):
         # Do not log Markdown or query strings.
         pass

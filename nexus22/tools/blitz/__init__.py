@@ -18,7 +18,7 @@ from .upstream.feeds import FeedStore
 
 router = APIRouter()
 tool = Tool("cyber-blitz", "Cyber Blitz Generator",
-            "Pilih isu dari feed, periksa Markdown, dan ekspor buletin ke Word.",
+            "Pilih isu dari feed, periksa Markdown, dan sunting buletin HTML sebelum diekspor ke PDF.",
             router, None, "news", 10)
 store_lock = Lock()
 
@@ -59,8 +59,8 @@ class HubHandler(Handler):
         self.rfile = io.BytesIO(body)
 
     def respond(self, status, body, mime, extra=None):
-        # Apply Nexus22 theme only to the integrated HTML response.
-        if mime.split(";", 1)[0].strip().lower() == "text/html" and b"</head>" in body:
+        # Apply Nexus22 theme only to the integrated HTML response, not to the bulletin itself.
+        if self.path.split("?", 1)[0] != "/buletin" and mime.split(";", 1)[0].strip().lower() == "text/html" and b"</head>" in body:
             body = body.replace(b"</head>", theme_assets().encode("utf-8") + b"</head>", 1)
         return Response(content=body, status_code=status, headers=self.response_headers(body, mime, extra))
 

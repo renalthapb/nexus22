@@ -56,8 +56,8 @@
   }
 
   function previewFilename(template, kind, edition, isoDate, dateFormat) {
-    const extension = kind === 'docx' ? '.docx' : kind === 'md' || kind === 'markdown' ? '.md' : '';
-    if (!extension) throw new Error('Jenis keluaran harus DOCX atau Markdown.');
+    const extension = kind === 'html' ? '.html' : kind === 'md' || kind === 'markdown' ? '.md' : '';
+    if (!extension) throw new Error('Jenis keluaran harus HTML atau Markdown.');
     if (typeof template !== 'string' || !template.trim() || template.length > 160) {
       throw new Error('Template nama berkas harus berisi 1–160 karakter.');
     }
@@ -107,7 +107,7 @@
     let runtime = { model: '', configured: false };
     let previewDate = null;
     const defaults = {
-      docx_filename_template: 'Cyber-Blitz_{date}_{edition}.docx',
+      html_filename_template: 'Cyber-Blitz_{date}_{edition}.html',
       markdown_filename_template: 'Cyber-Blitz_Edisi-{edition}_{date}.md',
       date_format: 'yyyy-MM-dd',
       gemini_temperature: 0.2,
@@ -127,7 +127,7 @@
       const topP = byId('settingsTopP').value.trim();
       if (!temperature || !topP) throw new Error('Temperature dan Top P wajib diisi.');
       return {
-        docx_filename_template: byId('settingsDocxTemplate').value,
+        html_filename_template: byId('settingsHtmlTemplate').value,
         markdown_filename_template: byId('settingsMarkdownTemplate').value,
         date_format: byId('settingsDateFormat').value,
         gemini_temperature: Number(temperature),
@@ -139,7 +139,7 @@
       const date = previewDate || today();
       const edition = byId('settingsPreviewEdition').value || '245';
       try {
-        byId('settingsDocxPreview').textContent = previewFilename(values.docx_filename_template, 'docx', edition, date, values.date_format);
+        byId('settingsHtmlPreview').textContent = previewFilename(values.html_filename_template, 'html', edition, date, values.date_format);
         byId('settingsMarkdownPreview').textContent = previewFilename(values.markdown_filename_template, 'md', edition, date, values.date_format);
         byId('settingsPreviewError').textContent = '';
       } catch (error) {
@@ -162,7 +162,7 @@
     };
     const apply = data => {
       const values = { ...defaults, ...(data.settings || {}) };
-      byId('settingsDocxTemplate').value = values.docx_filename_template;
+      byId('settingsHtmlTemplate').value = values.html_filename_template;
       byId('settingsMarkdownTemplate').value = values.markdown_filename_template;
       byId('settingsDateFormat').value = values.date_format;
       byId('settingsTemperature').value = values.gemini_temperature;

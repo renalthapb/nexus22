@@ -1,8 +1,6 @@
-import unittest, tempfile
-from pathlib import Path
-from docx import Document
-from engine.generate import parse_markdown, generate_docx, priority, ROOT
-from engine.template_schema import resolve
+import re, unittest
+from engine.generate import parse_markdown, priority, ROOT
+from engine.render_html import generate_html, render_body
 
 SAMPLE=(ROOT/'contoh.md').read_text(encoding='utf-8')
 BLOCKS=SAMPLE.split('\n## ')
@@ -10,9 +8,9 @@ class TestGenerator(unittest.TestCase):
     def test_parse(self):
         meta,issues=parse_markdown(SAMPLE)
         self.assertEqual([i['total'] for i in issues],[13,11,8])
-        self.assertEqual(priority(13)[0],'SANGAT TINGGI')
-        self.assertEqual(priority(10)[0],'TINGGI')
-        self.assertEqual(priority(5)[0],'SEDANG')
+        self.assertEqual(priority(13),'SANGAT TINGGI')
+        self.assertEqual(priority(10),'TINGGI')
+        self.assertEqual(priority(5),'SEDANG')
     def test_sort(self):
         _,issues=parse_markdown(BLOCKS[0]+'\n## '+'\n## '.join(reversed(BLOCKS[1:])))
         self.assertEqual([i['total'] for i in issues],[13,11,8])
@@ -28,79 +26,36 @@ class TestGenerator(unittest.TestCase):
         text = BLOCKS[0] + '\n## ' + '\n## '.join(blocks)
         _, issues = parse_markdown(text)
         self.assertEqual(len(issues), 8)
-    def test_generate_counts(self):
-        for n in (1,2,3,6,8):
-            blocks=[BLOCKS[1 + (index % 3)] for index in range(n)]; text=BLOCKS[0]+'\n## '+'\n## '.join(blocks)
-            with tempfile.TemporaryDirectory() as temp:
-                path=Path(temp)/'out.docx'; self.assertEqual(generate_docx(text,path),n)
-                d=Document(path)
-                self.assertEqual(len(d.tables[0].columns),min(n,3)); self.assertEqual(len(d.tables[1].rows),n+1)
-                self.assertEqual(len(d.element.body.xpath('.//w:bookmarkStart')),n)
-                self.assertEqual(len(d.element.body.xpath('.//w:hyperlink[@w:anchor]')),n+min(n,3))
-                self.assertFalse(d.element.body.xpath('.//w:commentReference'))
-                self.assertNotIn('{{',d.element.body.xml)
-    def test_unlimited_generation_keeps_three_top_highlights(self):
-        from io import BytesIO
-        blocks=[]
-        for index in range(8):
-            block=BLOCKS[1]
-            block=block.replace('Contoh: pemberitahuan pembaruan keamanan layanan web', f'Issue {index + 1}')
-            block=block.replace('Pembaruan keamanan layanan web', f'Issue short {index + 1}')
-            score=3 if index in {1, 4, 7} else 1
-            block=block.replace('- Dampak: 3', f'- Dampak: {score}', 1)
-            block=block.replace('- Eksploitasi: 3', f'- Eksploitasi: {score}', 1)
-            block=block.replace('- Kaitan Indonesia: 2', f'- Kaitan Indonesia: {score}', 1)
-            block=block.replace('- Sorotan media: 2', f'- Sorotan media: {score}', 1)
-            block=block.replace('- Kebaruan: 3', f'- Kebaruan: {score}', 1)
-            blocks.append(block)
-        markdown=BLOCKS[0]+'\n## '+'\n## '.join(blocks)
-        out=BytesIO(); self.assertEqual(generate_docx(markdown,out),8); out.seek(0)
-        document=Document(out)
-        self.assertEqual(len(document.tables[0].columns),3)
-        self.assertEqual(len(document.tables[1].rows),9)
-        highlights=[cell.text for cell in document.tables[0].rows[0].cells]
-        for expected in ('Issue short 2','Issue short 5','Issue short 8'):
-            self.assertTrue(any(expected in cell for cell in highlights))
-        self.assertFalse(any('Issue short 1' in cell for cell in highlights))
-        self.assertEqual(len(document.element.body.xpath('.//w:bookmarkStart')),8)
-        self.assertEqual(len(document.element.body.xpath('.//w:hyperlink[@w:anchor]')),11)
-
-    def test_preview_design(self):
-        from io import BytesIO
-        from docx.oxml.ns import qn
-        out=BytesIO(); generate_docx(SAMPLE,out); out.seek(0); d=Document(out)
-        self.assertEqual(len(d.tables[0].rows),1)
-        xml=d.element.body.xml
-        for fill in ('F9E4E7','FCECD9','E5F3EA','E1EDF9','EDF3FA'):
-            self.assertIn(f'w:fill="{fill}"',xml)
-        self.assertEqual(len(d.element.body.xpath('.//w:hyperlink[@r:id]')),3)
-        self.assertIn('GLOBAL',xml); self.assertIn('INDONESIA',xml)
-        self.assertEqual(len(d.tables[0].columns),3)
-        self.assertEqual(len(Document(ROOT/'template.docx').sections),2)
-    def test_classic_data_tables(self):
-        from io import BytesIO
-        from docx.oxml.ns import qn
-        from docx.table import Table
-        master=Document(ROOT/'template.docx')
-        _, positions=resolve(master)
-        for t in [Table(master.element.body[positions[i]],master) for i in (4,17,21)] + master.tables[-2:]:
-            borders=t._tbl.tblPr.find(qn('w:tblBorders'))
-            for edge in ('top','left','bottom','right','insideH','insideV'):
-                self.assertEqual(borders.find(qn('w:'+edge)).get(qn('w:val')),'single')
-        out=BytesIO(); generate_docx(SAMPLE,out); out.seek(0); d=Document(out)
-        for t in d.tables:
-            if len(t.columns)==6:
-                self.assertEqual(t.cell(0,5).text,'Total')
-                self.assertEqual(t.cell(0,5)._tc.tcPr.find(qn('w:shd')).get(qn('w:fill')),'0B4F9C')
-                self.assertEqual(t.cell(1,5).paragraphs[0].runs[0].font.size.pt,9.5)
-        self.assertIn('w:fill="C00000"',d.tables[1]._tbl.xml)
-        self.assertIn('w:fill="F9E4E7"',d.tables[0]._tbl.xml)
-    def test_long_content_and_ties(self):
-        from io import BytesIO
-        block=BLOCKS[1].replace('Pembaruan keamanan layanan web','A'*85).replace('Pengelola layanan perlu memeriksa versi perangkat lunak dan mengikuti panduan perbaikan vendor.','B'*150)
-        text=BLOCKS[0]+'\n## '+block+'\n## '+block.replace('Contoh: pemberitahuan pembaruan keamanan layanan web','Isu kedua')
-        meta,issues=parse_markdown(text)
-        self.assertEqual(issues[1]['title'],'Isu kedua')
-        out=BytesIO(); self.assertEqual(generate_docx(text,out),2)
-        out.seek(0); self.assertEqual(len(Document(out).tables[0].columns),2)
+    def body(self, text): return render_body(*parse_markdown(text))
+    def edition(self, n): return BLOCKS[0]+'\n## '+'\n## '.join(BLOCKS[1 + (index % 3)] for index in range(n))
+    def test_unlimited_issues_with_at_most_three_highlights(self):
+        for n in (1,2,3,6,12):
+            html=self.body(self.edition(n))
+            self.assertEqual(html.count('class="kartu"'),n)
+            self.assertEqual(html.count('<tr data-isu='),n)
+            self.assertEqual(re.findall(r'id="isu-(\d+)"',html),[str(k) for k in range(1,n+1)])
+            self.assertEqual(html.count('href="#isu-'),2*n)
+            self.assertEqual(html.count('class="page '),n+2)
+    def test_highlights_are_the_highest_scores(self):
+        low=BLOCKS[3]; high=BLOCKS[1].replace('Pembaruan keamanan layanan web','Isu tertinggi')
+        html=self.body(BLOCKS[0]+'\n## '+'\n## '.join([low,low,low,high]))
+        self.assertIn('Isu tertinggi',html[html.index('class="kartu"'):html.index('</article>')])
+    def test_scores_priority_and_direction(self):
+        html=self.body(SAMPLE)
+        self.assertIn('<dt>DAMPAK</dt><dd><button data-skor title="Klik untuk mengubah skor">3 / 3</button></dd>',html); self.assertIn('<dt>TOTAL</dt><dd data-total>13 / 15</dd>',html)
+        for text in ('SANGAT TINGGI - 13','TINGGI - 11','SEDANG - 8','a-tangani-segera','a-tindak-lanjut','a-pantau','EDISI CONTOH | Senin, 30 November 2026'):
+            self.assertIn(text,html)
+    def test_cve_block_is_optional(self):
+        html=self.body(SAMPLE)
+        self.assertEqual(html.count('Penilaian CVE</h2>'),1)
+        for name in ('CVE','CVSS','CISA KEV','EPSS','Status eksploitasi','Versi perbaikan','Paparan di Indonesia'): self.assertIn(f'<dt>{name}</dt>',html)
+    def test_content_is_escaped(self):
+        html=self.body(SAMPLE.replace('Contoh ilustratif, bukan','<script>alert(1)</script> **tebal** & bukan').replace('](https://www.cisa.gov/','](https://www.cisa.gov/"onclick="x/'))
+        self.assertNotIn('<script',html); self.assertNotIn('"onclick',html)
+        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt; <b>tebal</b> &amp;',html)
+    def test_document_is_self_contained(self):
+        html=generate_html(SAMPLE,'Judul <uji>')
+        self.assertIn('<title>Judul &lt;uji&gt;</title>',html)
+        self.assertNotIn('url(assets/',html)
+        self.assertNotRegex(html,r'<(?:script|img|link)[^>]+(?:src|href)=')
 if __name__=='__main__': unittest.main()
