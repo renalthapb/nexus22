@@ -1,12 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [2.4.0] — 2026-12-23
 
 - Replace the DOCX export with an editable, self-contained HTML bulletin based on Format CB 2027; export to PDF through the browser print dialog.
 - Save edits in the browser per edition and allow downloading the edited HTML.
 - Show an optional CVE assessment per issue with a severity label derived from CVSS.
 - Rename setting `docx_filename_template` to `html_filename_template`; stored custom values are migrated.
 - `POST /api/generate` now returns JSON instead of a DOCX file.
+- Make priority scores in the bulletin clickable (1/2/3); recalculate totals, priority labels, issue order, and Sorotan Utama on change.
+- Add per-box text sizing controls (A−/A+) in the bulletin editor.
+- Fit each issue to one A4 page automatically, splitting overflow onto continuation pages and warning when an issue still exceeds one page.
+- Tighten AI prompt guidance with per-section length limits for one-page issues, and raise the Sorotan character limit from 150 to 250.
 - Fix the Byparr fallback: reuse its User-Agent, give it a separate time budget, keep cookies across redirects, and report why it failed.
 
 ## [2.3.0]
