@@ -674,3 +674,8 @@ node tests/javascript/test_clipboard.js
 ## v2.3.0
 
 See [Release Notes](../releases/Cyber_Blitz_Release_Notes_v2.3.0.md). Baseline: v2.2.0 synced; no Git push.
+
+
+## v2.4.0
+
+See [Release Notes](../releases/Cyber_Blitz_Release_Notes_v2.4.0.md). Replaces the DOCX export with an editable HTML bulletin (clickable priority scores, per-box text sizing, A4 auto-fit with an overflow warning, CVSS-derived severity badges) and fixes the Byparr fallback's User-Agent/cookie handling.

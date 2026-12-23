@@ -1,11 +1,17 @@
 # Cyber Blitz Generator — Aplikasi Web Lokal
 
-**Versi 2.3.0** · Python 3.10+ · SQLite · Google Gemini API · Template buletin 2027
+**Versi 2.4.0** · Python 3.10+ · SQLite · Google Gemini API · Template buletin 2027
 
-[Riwayat perubahan](CHANGELOG.md) | [Release Notes v2.3.0](docs/releases/Cyber_Blitz_Release_Notes_v2.3.0.md) | [Panduan editorial](docs/guides/Panduan.md) | [Catatan handover](docs/development/Progress_Proyek_Cyber_Blitz.md)
+[Riwayat perubahan](CHANGELOG.md) | [Release Notes v2.4.0](docs/releases/Cyber_Blitz_Release_Notes_v2.4.0.md) | [Panduan editorial](docs/guides/Panduan.md) | [Catatan handover](docs/development/Progress_Proyek_Cyber_Blitz.md)
 
-## Pembaruan v2.3.0
+## Pembaruan v2.4.0
 
+- Klik skor pada tabel Penilaian Prioritas di buletin untuk mengubahnya (1, 2, atau 3); total, label prioritas, urutan isu, dan Sorotan Utama diperbarui otomatis.
+- Gunakan tombol **A−/A+** untuk mengubah ukuran teks kotak yang sedang dipilih; ukuran tersimpan bersama editan di browser.
+- Ukuran teks dan tinggi kotak menyesuaikan otomatis agar setiap isu muat satu halaman A4. Jika isi tetap terlalu panjang, peringatan muncul di bagian atas dan isu berlanjut ke halaman berikutnya sampai diringkas.
+- Rincian kerentanan kini menampilkan label keparahan (Kritis/Tinggi/Sedang/Rendah) yang diturunkan otomatis dari skor CVSS pada kolom tersebut, terpisah dari Penilaian Prioritas.
+- Instruksi AI (`prompt_ai.md`) menambahkan batas panjang per bagian agar konsisten muat satu halaman, dan menaikkan batas karakter Sorotan dari 150 menjadi 250.
+- Fallback Byparr kini mewarisi User-Agent dan cookie Byparr saat redirect antarhost pada allowlist, memakai anggaran waktu terpisah dari unduhan feed, dan melaporkan alasan kegagalan yang lebih spesifik.
 - Atur `GEMINI_READ_TIMEOUT=600` di `.env` (detik, 30–1800; restart diperlukan). Read timeout bukan durasi total request; tidak ada retry otomatis.
 - Pengaturan > Template Markdown dan instruksi AI: edit `template.md`, `prompt_ai.md`, atau `contoh.md` melalui modal. Simpan membuat override global di SQLite; Batal tidak mengubah database. Reset pengaturan nama file/Gemini tidak menghapus template kustom. File bawaan tetap utuh. Pertahankan skema Markdown 2; buka kembali menu untuk memuat perubahan dari perangkat lain.
 - Progres lingkaran kanan bawah: refresh RSS dihitung berdasarkan sumber selesai, sedangkan Gemini, impor, validasi dan buletin berdasarkan tahapan (bukan estimasi waktu). Kegagalan ditampilkan tanpa mencapai 100%.
@@ -97,7 +103,7 @@ Untuk port lain, ubah `--port`. Untuk domain DNS yang diteruskan reverse proxy, 
 2. Di menu **Pemilihan Isu**, pilih satu atau beberapa berita. Klik **Generate .md menggunakan Gemini** untuk meminta Gemini menyusun dokumen dan mengunduh berkas `.md` otomatis, atau klik **Salin instruksi AI + isu pilihan** untuk menyalin prompt dan melanjutkan secara manual. Tombol **Salin instruksi AI** di menu Generator tetap tersedia.
 3. Klik **Periksa format**. Perbaiki pesan kesalahan jika ada. Isu diurutkan otomatis berdasarkan total skor; apabila skor sama, urutan masukan dipertahankan.
 4. Tinjau tab Ringkasan, Pembahasan, dan Panduan. Pratinjau adalah representasi konten, bukan tata letak buletin yang identik.
-5. Klik **Buat & edit buletin** setelah format valid. Edit teks langsung pada halaman, lalu **Ekspor PDF** atau **Unduh HTML**. Editan tersimpan di browser tersebut. Periksa isi, sumber, klasifikasi TLP, serta tata letak sebelum publikasi. Tombol **Simpan .md** menyimpan berkas sumber.
+5. Klik **Buat & edit buletin** setelah format valid. Edit teks langsung pada halaman; klik skor pada Penilaian Prioritas untuk mengubahnya (1–3, urutan isu dan Sorotan Utama menyesuaikan otomatis) dan gunakan **A−/A+** untuk ukuran teks kotak terpilih. Lalu **Ekspor PDF** atau **Unduh HTML**. Editan tersimpan di browser tersebut. Periksa isi, sumber, klasifikasi TLP, serta tata letak sebelum publikasi. Tombol **Simpan .md** menyimpan berkas sumber.
 
 Draf tidak disimpan otomatis di disk server. Opsi Simpan draf di browser menyimpan teks pada localStorage perangkat; matikan opsi untuk menghapusnya. Jangan aktifkan opsi pada perangkat bersama atau bila kebijakan organisasi melarangnya. Server mendengarkan `0.0.0.0:9000`, yaitu seluruh interface jaringan. Aplikasi bukan layanan multiuser dan belum memiliki autentikasi, manajemen peran, atau audit log. Gunakan hanya pada jaringan tepercaya dan batasi akses melalui firewall. Jangan mengekspos langsung ke internet; untuk hosting publik, wajib tempatkan di belakang reverse proxy dengan TLS dan autentikasi yang sesuai, serta batasi hostname melalui `--allowed-hosts`. Fitur Gemini mengirim prompt editorial, template Markdown, serta metadata berita terpilih (judul, sumber, URL, dan tanggal publikasi) dari server ke Google Gemini API. API key hanya berada di backend `.env`. Siapa pun yang dapat mengakses server pada jaringan tepercaya dapat memicu penggunaan kuota Gemini; batasi akses TCP 9000 melalui firewall dan jangan mengekspos aplikasi tanpa autentikasi. Feed diambil hanya setelah pengguna menekan Perbarui feed. Validasi struktur bukan pemeriksaan kebenaran informasi.
 
